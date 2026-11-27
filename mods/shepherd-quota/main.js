@@ -128,8 +128,6 @@ const PROVIDERS = {
 const ORDER = Object.keys(PROVIDERS);
 
 const HOUR = 3600 * 1000;
-const CELL = 112; // one window's column in the Usage window
-const CELL_BAR = 64;
 const REFRESH = "shepherd.quota.refresh"; // the window asks the foot to ask again
 const SPAN = { five_hour: 5 * HOUR, seven_day: 7 * 24 * HOUR, day: 24 * HOUR };
 
@@ -513,9 +511,12 @@ export default class Quota extends View {
           .child(div().absolute().left(0).top(0).h_full().w(`${u ?? 0}%`).rounded(2).bg(leftColor(t, u))))
         .child(div().w(30).flex_none().text_right().text_color(leftColor(t, u)).child(u === null ? "–" : `${Math.round(u)}%`));
     };
+    const shown = e.windows.filter((w) => w.short).slice(0, 2);
     return h_flex().w_full().gap(10).items_center().min_w(0).overflow_hidden()
       .child(providerIcon(t, e.provider, 14))
-      .children(e.windows.filter((w) => w.short).slice(0, 2).map((w) => mini(`${e.key}-${w.id}`, w.short, w)));
+      .children(shown.map((w) => mini(`${e.key}-${w.id}`, w.short, w)))
+      .when(e.provider === "antigravity" && e.windows.length > shown.length, (el) =>
+        el.child(div().flex_none().text_size(10).text_color(t.dim).child(`+${e.windows.length - shown.length}`)));
   }
 
   saveView() {
@@ -531,16 +532,16 @@ export default class Quota extends View {
     const resets = inTime(w.resets, now);
     const d = paceDelta(w, now);
     const early = d !== null && d > 10;
-    return v_flex().id(id).w(CELL).flex_none().gap(3)
+    return v_flex().id(id).flex_1().min_w(0).gap(3)
       .tooltip(u === null ? `${w.label}: no data` : `${w.label}: ${Math.round(u)}% left${resets ? ` · resets in ${resets}` : w.rolled ? " · window reset" : ""}${mark !== null ? ` · ${Math.round(mark * 100)}% of the window's time left` : ""}${d !== null ? ` · ${pace(w, w.span, now)}` : ""}`)
       .child(h_flex().gap(4).items_center().text_size(10.5)
         .child(div().flex_none().font_medium().text_color(t.muted).child(w.label))
         .child(div().flex_1().min_w(0).truncate().text_right().text_color(t.dim).child(resets ? `↻ ${resets}` : "")))
       .child(h_flex().gap(6).items_center()
-        .child(div().relative().w(CELL_BAR).flex_none().h(6).rounded(3).bg(t.border)
-          .child(div().h_full().w(Math.round((CELL_BAR * (u ?? 0)) / 100)).rounded(3).bg(leftColor(t, u)))
-          .when(mark !== null, (el) => el.child(div().absolute().top(-2).bottom(-2).w(2).rounded(1).bg(t.foreground).opacity(0.55).left(Math.min(CELL_BAR - 2, Math.round(CELL_BAR * mark))))))
-        .child(div().flex_1().text_right().text_size(12).font_semibold().text_color(u === null ? t.dim : early ? t.blocked : t.foreground)
+        .child(div().relative().flex_1().min_w(0).h(6).rounded(3).bg(t.border)
+          .child(div().h_full().w(`${u ?? 0}%`).rounded(3).bg(leftColor(t, u)))
+          .when(mark !== null, (el) => el.child(div().absolute().top(-2).bottom(-2).w(2).rounded(1).bg(t.foreground).opacity(0.55).left(`${mark * 100}%`))))
+        .child(div().w(34).flex_none().text_right().text_size(12).font_semibold().text_color(u === null ? t.dim : early ? t.blocked : t.foreground)
           .child(u === null ? "–" : `${Math.round(u)}%`)));
   }
 
@@ -551,6 +552,10 @@ export default class Quota extends View {
     const name = e.account?.email || e.account?.name || who(e);
     const plan = e.plan ? cap(e.plan) : PROVIDERS[e.provider]?.name ?? e.provider;
     const where = (e.machines ?? []).map((m) => m || "this computer").join(", ");
+    const windowRows = [];
+    for (let i = 0; i < e.windows.length; i += 2) {
+      windowRows.push(e.windows.slice(i, i + 2));
+    }
     const paces = e.windows.map((w) => [w.label, pace(w, w.span, now)]).filter(([, p]) => p);
     const fact = (label, value) => h_flex().gap(8).text_size(11).child(div().w(64).flex_none().text_color(t.dim).child(label)).child(div().flex_1().min_w(0).text_color(t.muted).child(value));
     return v_flex().id(`acct-${e.key}`).flex_none().rounded(8).px(10).py(8).gap(8)
@@ -562,15 +567,18 @@ export default class Quota extends View {
         open ? this.expanded.delete(e.key) : this.expanded.add(e.key);
         cx.notify();
       })
-      .child(h_flex().gap(12).items_center().min_w(0)
+      .child(h_flex().gap(12).items_start().min_w(0)
         .child(div().size(28).flex_none().rounded(7).bg(t.hover).flex().items_center().justify_center().child(providerIcon(t, e.provider, 16)))
         .child(v_flex().w(170).flex_none().min_w(0).gap(1)
           .child(div().min_w(0).truncate().text_size(12.5).font_medium().text_color(stale ? t.muted : t.foreground).child(name))
           .child(h_flex().gap(5).items_center().min_w(0)
             .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(plan))
             .when(stale, (el) => el.child(div().flex_none().px(4).h(14).flex().items_center().rounded(4).bg(t.blocked + "22").text_size(9.5).text_color(t.blocked).child(ago(e.at, now))))))
-        .child(h_flex().flex_1().min_w(0).gap(12).overflow_hidden()
-          .children(e.windows.map((w) => this.cell(t, `${e.key}-${w.id}`, w, now)))))
+        .child(v_flex().flex_1().min_w(0).gap(8)
+          .children(windowRows.map((windows) =>
+            h_flex().w_full().gap(12)
+              .children(windows.map((w) => this.cell(t, `${e.key}-${w.id}`, w, now)))
+              .when(windows.length === 1, (row) => row.child(div().flex_1().min_w(0)))))))
       .when(open, (el) => el.child(v_flex().pl(40).gap(3)
         .child(fact("Account", [e.account?.email, e.account?.org, e.account?.name].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ") || "—"))
         .child(fact("App", PROVIDERS[e.provider]?.app ?? e.provider))
