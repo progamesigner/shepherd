@@ -1,6 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { CLASH, badge, character, collisions, elapsed, ring, signal, stuck, waiting } from "./overview.js";
+import { CLASH, badge, character, collisions, elapsed, signal, stuck, waiting } from "./overview.js";
 
 const COLUMN = 400, CARD = 340, GAP = 16;
 const BUSY = new Set(["working", "blocked", "error", "done"]);
@@ -62,13 +62,10 @@ function summary(members) {
   return [members.length + " terminals", work && work + " working", wait && wait + " need you", done && done + " done"].filter(Boolean).join(" · ");
 }
 
-// An agent's head in a ring that shows how much context it has left, with its tag outside.
+// An agent's head with its tag outside.
 export function avatar(d, o, size, edge) {
-  const { t, now } = o, inner = Math.round(size * 0.6);
-  const color = o.m.clash.has(d.id) ? CLASH : BUSY.has(d.state) ? signal(d.state) : d.program?.agent ? "#8a91a0" : t.border;
-  const left = Number.isFinite(d.ctx) ? Math.max(0, 100 - d.ctx) / 100 : 1, trip = o.trips.get(d.id), tag = badge(d, now, edge);
+  const { t, now } = o, inner = Math.round(size * 0.6), trip = o.trips.get(d.id), tag = badge(d, now, edge);
   return div().relative().size(size).flex_none().rounded_full().bg(t.raised)
-    .child(ring(size, 3, color, left, t.border))
     .child(div().absolute().inset_0().flex().items_center().justify_center().child(character(d, inner, now, false)))
     .when(Boolean(trip), el => el
       .child(div().absolute().inset_0().rounded_full().border_2().border_color(HANDOFF).loop("opacity", { from: 0, to: 1, period: 700 }))
@@ -87,7 +84,7 @@ function row(r, o) {
   const link = (k, w) => div().relative().w(w).h(2).flex_none().bg(t.border)
     .when(o.trips.get(k.id)?.from === d.id, el => el.child(div().absolute().top(-6).px(2).rounded(3).bg(HANDOFF)
       .text_color("#263044").text_size(8).font_bold().child("✉").loop("left", { from: -4, to: w - 6, period: 900 })));
-  const all = tree.length - 1;
+  const all = tree.length - 1, pop = o.menuFor("row-" + d.id);
   const pile = h_flex().pl(4).flex_none().items_center()
     .children(kids.slice(0, 4).map(({ d: k }, i) => h_flex().items_center()
       .child(link(k, i ? 6 : 14))
@@ -95,11 +92,14 @@ function row(r, o) {
     .when(all > Math.min(4, kids.length), el => el.child(div().pl(5).text_size(11).text_color(t.muted)
       .child("+" + (all - Math.min(4, kids.length)))));
   return v_flex().rounded(10).when(on, el => el.bg(t.hover))
-    .child(h_flex().id("row-" + d.id).gap(12).px(8).py(6).items_center().rounded(10).cursor_pointer()
+    .child(h_flex().id("row-" + d.id).relative().gap(12).px(8).py(6).items_center().rounded(10).cursor_pointer()
       .when(!on, el => el.hover(s => s.bg(t.hover)))
       .tooltip(d.label + " · " + (words[d.state] ?? d.state) + (Number.isFinite(d.ctx) ? " · context " + (100 - d.ctx) + "% left" : "")
         + (o.m.clash.has(d.id) ? "\nShares a checkout with another working agent" : ""))
       .on_click((_e, cx) => { cx.stop_propagation(); o.select(on ? null : d, cx); })
+      .on_mouse_down("right", (e, cx) => { cx.stop_propagation();
+        o.openMenu({ key: "row-" + d.id, d, space: d.space, machine: d.machine, cwd: d.cwd }, e, cx); })
+      .when(Boolean(pop), el => el.child(pop))
       .child(avatar(d, o, 38, on ? t.hover : t.surface))
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_size(13).font_semibold().child(d.label))
@@ -108,10 +108,14 @@ function row(r, o) {
 }
 
 function card(s, o) {
-  const { t } = o, edge = s.clash ? CLASH + "66" : t.border;
-  const count = s.roots.reduce((n, r) => n + r.tree.length, 0);
+  const { t } = o, open = s.roots.some(r => r.tree.some(x => x.d.id === o.selected));
+  const edge = open ? signal("blocked") + "99" : s.clash ? CLASH + "66" : t.border;
+  const count = s.roots.reduce((n, r) => n + r.tree.length, 0), key = "space-" + s.room.id, pop = o.menuFor(key);
   return v_flex().w_full().min_w(0).p(10).gap(2).rounded(14).bg(t.surface).border_1().border_color(edge)
-    .child(h_flex().gap(8).px(4).pb(4).items_center()
+    .child(h_flex().id(key).relative().gap(8).px(4).pb(4).items_center()
+      .when(Boolean(s.room.id), el => el.on_mouse_down("right", (e, cx) => { cx.stop_propagation();
+        o.openMenu({ key, space: { id: s.room.id, name: s.room.name }, cwd: s.roots[0]?.d.cwd, machine: s.room.id.includes("/") ? s.room.id.split("/")[0] : "This computer" }, e, cx); }))
+      .when(Boolean(pop), el => el.child(pop))
       .when(!s.room.id, el => el.tooltip("Running in herdr-core without a space, so Herdr's sidebar does not show them"))
       .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(s.hidden ? t.muted : t.foreground).child(s.room.name))
       .when(s.clash > 0, el => el.child(div().text_size(11).font_semibold().text_color(CLASH).child("shared checkout")))
@@ -133,8 +137,11 @@ function column(m, w, o) {
     stacks[i].push(card(s, o));
     heights[i] += guess(s) + 12;
   }
+  const key = "machine-" + m.site.id, pop = o.menuFor(key);
   return v_flex().flex_1().min_w(0).gap(10)
-    .child(h_flex().gap(8).px(4).items_center()
+    .child(h_flex().id(key).relative().gap(8).px(4).items_center()
+      .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); o.openMenu({ key, newSpace: true, machine: m.site.id, name: m.site.name }, e, cx); })
+      .when(Boolean(pop), el => el.child(pop))
       .child(div().size(8).flex_none().rounded_full().bg(dot))
       .child(div().text_size(14).font_semibold().child(m.site.name))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(summary(m.members))))
@@ -143,7 +150,8 @@ function column(m, w, o) {
 
 export function overviewView(o) {
   const { m, t, W } = o;
-  const open = m.machines.filter(x => x.busy || o.quietOpen.has(x.site.id) || o.filter);
+  // A machine an agent is handing work to opens, so the handoff has somewhere to show.
+  const open = m.machines.filter(x => x.busy || o.quietOpen.has(x.site.id) || o.filter || x.members.some(d => o.trips.has(d.id)));
   const quiet = m.machines.filter(x => !open.includes(x));
   const cols = Math.max(1, Math.min(open.length || 1, Math.floor((W + GAP) / (COLUMN + GAP))));
   const w = (W - GAP * (cols - 1)) / cols;
@@ -158,9 +166,12 @@ export function overviewView(o) {
   if (quiet.length || o.offline.length) body.child(v_flex().gap(8)
     .child(div().px(4).text_size(12).text_color(t.muted).child("Quiet machines"))
     .child(h_flex().flex_wrap().gap(8)
-      .children(quiet.map(x => h_flex().id("quiet-" + x.site.id).h(40).px(14).gap(10).items_center().rounded(12).bg(t.surface)
+      .children(quiet.map(x => h_flex().id("quiet-" + x.site.id).relative().h(40).px(14).gap(10).items_center().rounded(12).bg(t.surface)
         .border_1().border_color(t.border).cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { cx.stop_propagation(); o.toggleQuiet(x.site.id, cx); })
+        .on_mouse_down("right", (e, cx) => { cx.stop_propagation();
+          o.openMenu({ key: "quiet-" + x.site.id, newSpace: true, machine: x.site.id, name: x.site.name }, e, cx); })
+        .when(Boolean(o.menuFor("quiet-" + x.site.id)), el => el.child(o.menuFor("quiet-" + x.site.id)))
         .child(div().size(8).rounded_full().bg(t.muted))
         .child(div().text_size(13).font_semibold().child(x.site.name))
         .child(div().text_size(12).text_color(t.muted).child(summary(x.members)))))

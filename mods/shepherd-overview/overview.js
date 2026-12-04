@@ -1,4 +1,4 @@
-import { PathBuilder, div, image, svg } from "gpui-kit";
+import { div, image, svg } from "gpui-kit";
 
 export const CLASH = "#ff5d6c";
 export const INK = "#291f29";
@@ -45,7 +45,7 @@ export function button(id, label, click, t) {
 // The agent as a big head: its program's icon, moving with its state.
 // The state tag an agent wears, or null; drawn outside its head so it never covers the face.
 export function badge(d, now, edge) {
-  const tag = (text, bg, fg) => div().absolute().right(-5).bottom(-4).min_w(18).h(18).px(3).rounded_full().border_2()
+  const tag = (text, bg, fg) => div().absolute().right(-5).top(-4).min_w(18).h(18).px(3).rounded_full().border_2()
     .border_color(edge).bg(bg).text_color(fg).flex().items_center().justify_center().text_size(10).font_bold().child(text);
   if (d.state === "terminal" || !d.program?.agent) return null;
   if (waiting(d)) return tag(mark(d.state), signal(d.state), INK).loop("opacity", { from: 0.35, to: 1, period: 900 });
@@ -55,17 +55,11 @@ export function badge(d, now, edge) {
   return null;
 }
 
-// A ring of `size` px whose colored arc runs clockwise from the top for `left` (0..1) of it.
-export function ring(size, width, color, left, base) {
-  const c = size / 2, r = c - width / 2, paint = (path, ink) => globalThis.window.paint_path(path, ink);
-  const full = () => PathBuilder.stroke(width).move_to(c, c - r).arc_to(r, r, 0, false, true, c, c + r)
-    .arc_to(r, r, 0, false, true, c, c - r).build();
-  const box = div().absolute().inset_0().child(div().absolute().inset_0().child(paint(full(), base)));
-  if (left >= 0.995) return box.child(div().absolute().inset_0().child(paint(full(), color)));
-  if (left <= 0.01) return box;
-  const a = 2 * Math.PI * left, arc = PathBuilder.stroke(width).move_to(c, c - r)
-    .arc_to(r, r, 0, left > 0.5, true, c + r * Math.sin(a), c - r * Math.cos(a)).build();
-  return box.child(div().absolute().inset_0().child(paint(arc, color)));
+// A health bar for the context left (0..1): green, amber below half, red below a fifth.
+export function fuel(left, w, h, base) {
+  const ink = left > 0.5 ? signal("working") : left >= 0.2 ? signal("blocked") : CLASH;
+  return div().w(w).h(h).flex_none().rounded_full().bg(base)
+    .child(div().h(h).w(Math.max(0, Math.min(1, left)) * w).rounded_full().bg(ink));
 }
 
 export function character(d, size, now, tags = true) {
