@@ -19,8 +19,9 @@
 
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, hc, exec, notify, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, home } from "herdr";
+import { agents, terminals, panes, focused, spaces, run, hc, exec, notify, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, layoutOptions, home } from "herdr";
 import { SpaceState, assignColors, avatarFill, gitTail, chevron } from "./spaces.js";
+import { toggleSidebar } from "./sidebar.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -31,42 +32,25 @@ function find(node, id) {
   return null;
 }
 
-// The sidebar's rail goes by its width, not a flag. Shepherd hides the sidebar instead of
-// narrowing it, so the rail only shows until the check in render() hides it: dragging the
-// edge down to the rail hides it too.
+// The sidebar's rail goes by its width, not a flag.
 const WIDE = 160;
 const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < WIDE;
 
-// The last full width seen, so a drag down to the rail still comes back at the width it
-// had before the drag started.
-let lastWide = null;
-function noteWidth() {
-  const px = find(layout(), "sidebar")?.size?.px;
-  if (px >= WIDE) lastWide = px;
+function helperChoices() {
+  try {
+    const value = JSON.parse(localStorage.getItem("helpers.folded") ?? "{}");
+    return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+  } catch {
+    return {};
+  }
 }
 
-// Shepherd: the toggle takes the sidebar away entirely; the tabs bar's sidebar button
-// (shepherd-tabs) brings it back at the width it had.
-function hideSidebar() {
-  const sidebar = find(layout(), "sidebar");
-  if (!sidebar || sidebar.hidden) return;
-  const width = sidebar.size?.px;
-  const keep = width >= WIDE ? width : lastWide;
-  if (keep) setShared("sidebar.width", keep);
-  // Mods edited before the rail went by width still read the flag.
-  setShared("sidebar.collapsed", true);
-  // Back at full width while hidden, so showing it again never lands on the rail.
-  if (!(width >= WIDE)) run("layout.resize", { id: "sidebar", px: shared("sidebar.width") ?? 268 });
-  run("layout.hide", { id: "sidebar" });
+function helpersFolded(address) {
+  return helperChoices()[address] ?? layoutOptions().helpers === "folded";
 }
 
-function toggleSidebar() {
-  const sidebar = find(layout(), "sidebar");
-  if (!sidebar) return;
-  if (!sidebar.hidden) return hideSidebar();
-  setShared("sidebar.collapsed", false);
-  run("layout.resize", { id: "sidebar", px: shared("sidebar.width") ?? 268 });
-  run("layout.show", { id: "sidebar" });
+function setHelpersFolded(address, folded) {
+  localStorage.setItem("helpers.folded", JSON.stringify({ ...helperChoices(), [address]: folded }));
 }
 
 function folder(cwd) {
@@ -898,8 +882,11 @@ export default class Agents extends View {
       .on_mouse_down("right", () => openMenu("space", { id: w.id }, 260))
       .child(tree
         ? h_flex().w(18).flex_none().justify_center().child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim))
-        : h_flex().size(18).flex_none().rounded(5).bg(avatarFill(t, w.id)).items_center().justify_center()
-          .text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?"))
+        : layoutOptions().space_marks === "letter"
+          ? h_flex().size(18).flex_none().rounded(5).bg(avatarFill(t, w.id)).items_center().justify_center()
+            .text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")
+          : h_flex().w(18).flex_none().items_center().justify_center()
+            .child(div().size(8).rounded_full().bg(avatarFill(t, w.id))))
       .child(div().flex_none().max_w(120).truncate().font_medium().text_color(w.active ? t.foreground : t.muted).child(w.name))
       .child(div().flex_1())
       .when(Boolean(g), (el) => el.child(gitTail(t, g, tree, w.name)))
@@ -978,14 +965,6 @@ export default class Agents extends View {
     if (props()?.sortMenu) return this.sortMenu(t);
     if (props()?.snoozeMenu) return this.snoozeMenu(t);
     const collapsed = narrow();
-    noteWidth();
-    // The built-in top-left button (workspace-chrome), or a drag of the edge, narrows the
-    // sidebar to the rail: Shepherd turns that into hiding it. Once per second at most,
-    // while the change lands.
-    if (collapsed && !(this.hidingUntil > Date.now())) {
-      this.hidingUntil = Date.now() + 1000;
-      hideSidebar();
-    }
     const sort = sortOf();
     let list = agents();
     this.listed = new Map(list.map((a) => [a.address, a.status]));
@@ -1036,7 +1015,8 @@ export default class Agents extends View {
     const withKids = (a, i, at = "", grouped = false) => {
       const subs = collapsed ? [] : this.tree(all, a.address);
       const r = row(a, i, subs, at, grouped);
-      if (this.folded.has(a.address)) return [r];
+      const forced = subs.some((s) => kidStatus(s.t, this.listed) === "blocked");
+      if (helpersFolded(a.address) && !forced) return [r];
       return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
     };
 
@@ -1044,7 +1024,8 @@ export default class Agents extends View {
     const fold = (a, subs) => {
       const sts = subs.map((s) => kidStatus(s.t, this.listed));
       const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
-      const open = !this.folded.has(a.address);
+      const forced = sts.includes("blocked");
+      const open = forced || !helpersFolded(a.address);
       return div()
         .id(`fold-${a.address}`)
         .h(18)
@@ -1055,14 +1036,14 @@ export default class Agents extends View {
         .rounded(4)
         .text_size(11)
         .text_color(open ? t.dim : (t[top] ?? t.dim))
-        .cursor_pointer()
-        .hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_click((_e, cx) => {
-          cx.stop_propagation();
-          open ? this.folded.add(a.address) : this.folded.delete(a.address);
-          cx.notify();
-        })
-        .child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none())
+        .when(!forced, (el) => el.cursor_pointer()
+          .hover((s) => s.bg(t.hover).text_color(t.foreground))
+          .on_click((_e, cx) => {
+            cx.stop_propagation();
+            setHelpersFolded(a.address, open);
+            cx.notify();
+          }))
+        .when(!forced, (el) => el.child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none()))
         .when(!open, (el) => el.child(String(subs.length)));
     };
 
@@ -1097,6 +1078,7 @@ export default class Agents extends View {
       const title = terminalTitle(pane, a);
       const pr = jsonLabel(terminal, SESSION)?.pr;
       const hovered = this.hovered === hk;
+      const forced = subs.some((s) => kidStatus(s.t, this.listed) === "blocked");
       return h_flex()
         .id(`ag-${hk}`)
         .relative()
@@ -1119,9 +1101,9 @@ export default class Agents extends View {
         .on_click(() => run("pane.focus", { pane: a.pane }))
         .on_mouse_down("right", this.rowMenu(ctx, a.tab, a.pane, a.address))
         .when(Boolean(pic), el => el.child(div().id(`agent-fold-${hk}`).size(16).flex_none()
-          .when(subs.length > 0, el => el.on_click((_e, cx) => {
+          .when(subs.length > 0 && !forced, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
-            this.folded.has(a.address) ? this.folded.delete(a.address) : this.folded.add(a.address);
+            setHelpersFolded(a.address, !helpersFolded(a.address));
             cx.notify();
           })).when(!(hovered && a.address), el => el.child(pic))))
         .child(
@@ -1259,20 +1241,18 @@ export default class Agents extends View {
         ...groups.filter((g) => g.after).flatMap((g) => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(draw))]),
       ];
 
-    // The list sits above the quota: the line between them is this list's bottom edge.
+    // The quota footer casts a subtle shadow to separate it from the list.
     return v_flex()
       .size_full()
       .min_h(0)
       .bg(t.chrome)
-      .border_b(1)
-      .border_color(t.border)
       .text_size(13)
       .when(rows.length === 0 && !collapsed, (el) =>
         el.child(div().px(12).text_size(12).text_color(t.dim).child(byPriority
           ? "No agents or terminals yet. Agents show up here when they report their status. Older versions and agents inside tmux may not."
           : "No spaces yet.")),
       )
-      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(collapsed ? 0 : 14).overflow_y_scrollbar().mode("always")
+      .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(collapsed ? 0 : 14).overflow_y_scrollbar().mode("hover")
         .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; this.machinePressed = undefined; this.machineOver = undefined; this.tabPressed = null; this.tabOver = null; cx.notify(); })
         .children(rows))
       .when(collapsed, (el) =>
