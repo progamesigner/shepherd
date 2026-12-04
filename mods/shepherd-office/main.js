@@ -68,6 +68,12 @@ export default class Office extends View {
     run(d.pane ? "pane.focus" : "agent.focus", { terminal: d.id });
   }
 
+  // A terminal without a pane gets one in a new tab, so Go has somewhere to land.
+  keep(d, close) {
+    close();
+    run("terminal.keep", { terminal: d.id });
+  }
+
   peek(d, close) {
     close();
     run("terminal.peek", { terminal: d.id });
@@ -100,8 +106,13 @@ export default class Office extends View {
       .when(c.clash, el => el.child(note("⚠ Another working agent shares this checkout", CLASH)))
       .when(stuck(d, Date.now()), el => el.child(note("⏳ Working 45m+ with no state change", signal("blocked"))))
       .child(h_flex().pt(3).gap(6)
-        .child(button("pop-go", "Go to terminal", () => this.go(d, close), t))
+        .child(d.pane ? button("pop-go", "Go to terminal", () => this.go(d, close), t)
+          : button("pop-keep", "Open in tab", () => this.keep(d, close), t))
         .child(button("pop-peek", "Peek", () => this.peek(d, close), t))
+        // Ending a terminal cannot be undone, so the first click only asks.
+        .child(this.ending === d.id
+          ? button("pop-kill", "Confirm end", () => { this.ending = null; run("terminal.kill", { terminal: d.id }); }, t).text_color(CLASH)
+          : button("pop-end", "End", (_e, cx) => { this.ending = d.id; cx.notify(); }, t))
         .when(Boolean(parent), el => el.child(button("pop-parent", "Parent · " + parent.label,
           (_e, cx) => { this.selected = parent.id; cx.notify(); }, t))));
   }
@@ -133,6 +144,7 @@ export default class Office extends View {
         .child(character(a.desk, 28, now))
         .child(div().px(4).rounded(2).bg("#eed09b").text_color("#263044").text_size(12).child("✉")));
     }
+    if (this.ending !== this.selected) this.ending = null;
     const d = desks.get(this.selected), c = map.cells.get(this.selected);
     if (d && c) els.push(this.popover(d, c, desks, close, t));
     return root.child(div().id("office-map").relative().flex_1().min_h(0).mx(8).mb(8).overflow_hidden()
