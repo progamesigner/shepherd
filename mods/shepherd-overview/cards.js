@@ -104,8 +104,7 @@ function row(r, o) {
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_size(13).font_semibold().child(d.label))
         .child(div().truncate().text_size(11).text_color(ink).child(sub)))
-      .when(all > 0, el => el.child(pile)))
-    .when(on, el => el.child(o.expanded(d, tree.slice(1))));
+      .when(all > 0, el => el.child(pile)));
 }
 
 function card(s, o) {

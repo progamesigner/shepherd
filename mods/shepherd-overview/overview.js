@@ -13,7 +13,6 @@ const mark = state => marks[state] ?? "·";
 export const waiting = d => d.state === "blocked" || d.state === "error";
 // Working this long without a state change is worth a look.
 export const stuck = (d, now) => d.state === "working" && Number.isFinite(d.since) && now - d.since > 45 * 60e3;
-export const where = d => [d.machine, d.space?.name, d.tab?.name].filter(Boolean).join(" › ");
 
 export function elapsed(since) {
   if (!Number.isFinite(since)) return "";

@@ -67,7 +67,7 @@ export function* inventorySteps(spaces, panes, terminals, agents) {
       state: typeof state === "string" ? state : state?.state ?? "terminal",
       activity: [report.msg, report.title, title, t.foreground?.name].find(v => typeof v === "string" && v.trim()) || "",
       progress: report.progress, thinking: session?.thinking === true, branch: pane?.branch, receipt: label(t, "shepherd.handoff"),
-      cwd: pane?.cwd ?? t.cwd ?? t.foreground?.cwd ?? "", model: session?.model, effort: session?.effort, ctx: session?.ctx,
+      cwd: pane?.cwd ?? t.cwd ?? t.foreground?.cwd ?? "", model: session?.model, ctx: session?.ctx,
       program: agent?.program ?? pane?.program ?? t.program,
       label: pane?.name || t.labels?.["shepherd.pane-name"] || t.name || tab?.name || name,
       launched: t.first_message?.sent === true, created: t.created_ms };

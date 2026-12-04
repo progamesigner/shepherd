@@ -1,9 +1,10 @@
-import { View, div, svg } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { h_flex, v_flex, TextareaState, Textarea } from "gpui-base";
 import { agents, closeOverlay, hc, machines, panes, props, run, settings, shared, spaces, terminals, theme, window } from "herdr";
 import { delivery, inventorySteps } from "./scene.js";
-import { CLASH, INK, button, character, elapsed, signal, where } from "./overview.js";
-import { FILTERS, HANDOFF, model, overviewView } from "./cards.js";
+import { CLASH, INK, button, character, elapsed, signal, waiting } from "./overview.js";
+import { FILTERS, HANDOFF, avatar, model, overviewView } from "./cards.js";
+import { parseScreen } from "./screen.js";
 
 const key = e => JSON.stringify([e.from, e.to, e.at, e.title]);
 const words = { blocked: "Needs you", error: "Error", working: "Working", done: "Done", idle: "Idle", terminal: "Running" };
@@ -25,6 +26,11 @@ export default class Overview extends View {
     this.templates = new Map();
     this.input = TextareaState.new({ placeholder: "Type a message or a task", rows: 2 });
     this.input.on("submit", (_e, cx) => this.submit(cx));
+    this.input.on("focus", () => { this.typing = true; });
+    this.input.on("blur", () => { this.typing = false; });
+    this.screen = null;
+    // The open agent's screen, kept fresh while the drawer is open.
+    cx.timer.every(3000, cx => { if (this.selected && window()?.visible) this.read(this.selected, cx); });
     // Waits are shown in minutes.
     cx.timer.every(60000, cx => { if (window()?.visible) cx.notify(); });
     // Loaded up front: a load started from render never settles.
@@ -82,11 +88,46 @@ export default class Overview extends View {
   }
 
   select(d, cx) {
+    if ((d?.id ?? null) !== this.selected) this.screen = null;
     this.selected = d?.id ?? null;
     this.ending = null;
     this.note = null;
     this.mode = "one";
     this.input.set_value("");
+    if (d) this.read(d.id, cx);
+    cx.notify();
+  }
+
+  async read(id, cx) {
+    if (this.reading) return;
+    this.reading = true;
+    try {
+      const r = await hc(["read", id, "--json"]);
+      const d = this.snapshotDesks?.desks.get(id);
+      if (r.code === 0 && this.selected === id) { this.screen = { id, ...parseScreen(JSON.parse(r.stdout).text, d && waiting(d)) }; cx.notify(); }
+    } catch { /* Gone or unreachable: keep what was shown. */ }
+    this.reading = false;
+  }
+
+  // Agents waiting on you, longest wait first: the drawer steps through them.
+  queue() {
+    return [...(this.snapshotDesks?.desks.values() ?? [])].filter(waiting).sort((a, b) => (a.since ?? 0) - (b.since ?? 0));
+  }
+
+  step(by, cx) {
+    const q = this.queue();
+    if (!q.length) return;
+    const i = q.findIndex(x => x.id === this.selected);
+    this.select(q[i < 0 ? 0 : (i + by + q.length) % q.length], cx);
+  }
+
+  // Presses a numbered choice on the agent's screen, then reads it again.
+  async choose(d, n, cx) {
+    this.note = { text: "Pressed " + n, ink: signal("working") };
+    cx.notify();
+    const r = await hc(["keys", d.id, n]).catch(() => ({ code: 1 }));
+    if (r.code !== 0) this.note = { text: "Could not press " + n, ink: CLASH };
+    cx.timer.after(800, cx => this.read(d.id, cx));
     cx.notify();
   }
 
@@ -97,7 +138,8 @@ export default class Overview extends View {
     const kids = this.kids ?? [], machine = machineOf(d.id);
     const calls = this.mode === "new"
       ? [["run", "--bg", ...(machine ? ["--on", machine] : []), ...(d.cwd ? ["--cwd", d.cwd] : []), "--parent", d.id.slice(d.id.indexOf("/") + 1), this.template, text]]
-      : (this.mode === "all" ? kids : [d]).map(k => ["send", k.id, text]);
+      : (this.mode === "all" ? kids : this.mode === "parent" ? [this.snapshotDesks.desks.get(d.parent)].filter(Boolean) : [d])
+        .map(k => ["send", k.id, text]);
     this.sending = true;
     this.note = { text: "Sending…", ink: null };
     cx.notify();
@@ -111,6 +153,10 @@ export default class Overview extends View {
     else {
       this.note = { text: this.mode === "new" ? "Started a " + this.template + " sub-agent" : "Sent to " + calls.length + (calls.length > 1 ? " agents" : " agent"), ink: signal("working") };
       this.input.set_value("");
+      // Answered one that waited on you: go on to the next.
+      const next = this.queue().find(x => x.id !== d.id);
+      if (waiting(d) && this.mode === "one" && next) return this.select(next, cx);
+      cx.timer.after(800, cx => this.read(d.id, cx));
     }
     cx.notify();
   }
@@ -121,89 +167,115 @@ export default class Overview extends View {
   }
 
   keys(e, cx, close) {
-    if (e.key !== "escape") return;
+    if (e.key === "escape") {
+      cx.stop_propagation();
+      if (this.selected) this.select(null, cx); else close();
+      return;
+    }
+    if (this.typing) return;
+    const d = this.snapshotDesks?.desks.get(this.selected);
+    if (e.key === "n") this.step(0, cx);
+    else if (e.key === "j" && d) this.step(1, cx);
+    else if (e.key === "k" && d) this.step(-1, cx);
+    else if (/^[1-9]$/.test(e.key) && d && this.screen?.id === d.id && this.screen.options.some(o => o.n === e.key)) this.choose(d, e.key, cx);
+    else return;
     cx.stop_propagation();
-    if (this.selected) this.select(null, cx); else close();
   }
 
-  // Where it runs and what with, one labeled line each.
-  facts(d, t) {
-    const line = (icon, label, value, mono, tag) => h_flex().h(22).gap(10).items_center().text_size(12)
-      .child(h_flex().w(84).flex_none().gap(6).items_center().text_color(t.muted)
-        .child(svg("mods/shepherd-overview/icons/" + icon + ".svg").size(13)).child(label))
-      .child(div().flex_1().min_w(0).truncate().when(mono, el => el.font_family(settings().font_family).text_size(11.5)).child(value))
-      .when(Boolean(tag), el => el.child(div().flex_none().px(6).rounded_full().bg(tag.color + "26").text_color(tag.color)
-        .text_size(10).font_semibold().child(tag.text)));
-    const left = Number.isFinite(d.ctx) ? 100 - d.ctx : null;
-    const home = d.cwd.replace(/^\/(home|Users)\/[^/]+(?=\/|$)/, "~").replace(/^C:\\Users\\[^\\]+/i, "~");
-    return v_flex().py(6).px(10).gap(2).rounded(8).bg(t.background).border_1().border_color(t.border)
-      .child(line("where", "Where", where(d) || "Hidden terminal"))
-      .when(Boolean(d.cwd), el => el.child(line("folder", "Path", home, true)))
-      .when(Boolean(d.branch), el => el.child(line("branch", "Branch", d.branch, true)))
-      .when(Boolean(d.model), el => el.child(line("model", "Model", [d.model, d.effort].filter(Boolean).join(" · "))))
-      .when(left !== null, el => el.child(line("context", "Context", d.ctx + "% used", true,
-        { text: left + "% left", color: left > 50 ? signal("working") : left >= 20 ? signal("blocked") : CLASH })))
-      .when(Number.isFinite(d.since), el => el.child(line("clock", "Since", (words[d.state] ?? d.state) + " for " + elapsed(d.since))));
-  }
-
-  // The open agent: its sub-agents, a box to message or delegate, and what to do with it.
-  expanded(d, kids, close, t) {
+  // The open agent beside the overview: what it said and asks, a reply box, and what to do with it.
+  drawer(d, kids, close, t, o) {
     this.kids = kids.map(x => x.d);
     const agent = d.program?.agent && d.state !== "terminal", templates = this.templates.get(machineOf(d.id)) ?? [];
+    const parent = this.snapshotDesks?.desks.get(d.parent), q = this.queue(), at = q.findIndex(x => x.id === d.id);
     if (!templates.includes(this.template)) this.template = templates[0];
-    const modes = [["one", "This agent"], ...(kids.length ? [["all", "All sub-agents (" + kids.length + ")"]] : []),
-      ...(templates.length ? [["new", "New sub-agent"]] : [])];
+    const modes = [["one", "This agent"], ...(parent ? [["parent", "Parent"]] : []),
+      ...(kids.length ? [["all", "Sub-agents (" + kids.length + ")"]] : []), ...(templates.length ? [["new", "New sub-agent"]] : [])];
     if (!modes.some(([id]) => id === this.mode)) this.mode = "one";
-    const pick = (id, label) => div().id("mode-" + id).flex_1().h(26).rounded(6).flex().items_center().justify_center()
-      .text_size(11).font_semibold().cursor_pointer()
+    const label = text => div().text_size(11).text_color(t.muted).child(text);
+    const mono = settings().font_family, scr = this.screen?.id === d.id ? this.screen : null;
+    const left = Number.isFinite(d.ctx) ? 100 - d.ctx : null;
+    const pick = (id, text) => div().id("mode-" + id).flex_1().h(26).px(6).rounded(6).flex().items_center().justify_center()
+      .text_size(11).font_semibold().cursor_pointer().truncate()
       .bg(this.mode === id ? t.foreground : "#00000000").text_color(this.mode === id ? t.background : t.muted)
-      .on_click((_e, cx) => { cx.stop_propagation(); this.mode = id; this.note = null; cx.notify(); }).child(label);
-    const hint = this.mode === "new" ? "Task for a new " + this.template + " sub-agent"
-      : this.mode === "all" ? "Message every sub-agent" : "Message " + d.label;
+      .on_click((_e, cx) => { cx.stop_propagation(); this.mode = id; this.note = null; cx.notify(); }).child(text);
+    const next = waiting(d) && this.mode === "one" && q.some(x => x.id !== d.id);
     const end = this.ending === d.id
       ? button("ov-kill", "Confirm end", () => { this.ending = null; run("terminal.kill", { terminal: d.id }); }, t)
         .bg(CLASH).text_color(INK).font_semibold()
       : button("ov-end", kids.length ? "End tree" : "End", (_e, cx) => { this.ending = d.id; cx.notify(); }, t).text_color(CLASH);
-    // Sub-agents hang from a line under the open agent; an envelope runs down it while a handoff lands.
-    const tree = v_flex().relative().ml(-35).children(kids.map(({ d: k, depth }, i) => {
+    // Sub-agents hang from a line; an envelope runs down it while a handoff lands.
+    const tree = v_flex().relative().children(kids.map(({ d: k, depth }, i) => {
       const x = (depth - 1) * 20, trip = this.trips.get(k.id);
-      return h_flex().id("kid-" + k.id).relative().h(32).pl(x + 26).gap(8).items_center().text_size(12)
-        .child(div().absolute().left(x + 9).top(i ? -16 : -24).w(14).h(i ? 32 : 40).border_l_2().border_b_2().rounded_bl(6).border_color(t.border))
+      return h_flex().id("kid-" + k.id).relative().h(32).pl(x + 26).gap(8).items_center().text_size(12).rounded(6)
+        .cursor_pointer().hover(s => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); this.select(k, cx); })
+        .child(div().absolute().left(x + 9).top(i ? -16 : -8).w(14).h(i ? 32 : 24).border_l_2().border_b_2().rounded_bl(6).border_color(t.border))
         .when(Boolean(trip), el => el.child(div().absolute().left(x + 4).px(2).rounded(3).bg(HANDOFF).text_color(INK)
           .text_size(8).font_bold().child("✉").loop("top", { from: -14, to: 8, period: 1100 })))
         .child(character(k, 18, Date.now()))
         .child(div().flex_none().font_semibold().child(k.label))
         .child(div().flex_1().min_w(0).truncate().text_color(trip ? HANDOFF : k.state === "working" ? signal("working") : t.muted)
-          .child(trip ? "✉ " + trip.title : k.activity || k.state + (Number.isFinite(k.since) ? " · " + elapsed(k.since) : "")))
-        .child(button("kid-peek-" + k.id, "Peek", () => { close(); run("terminal.peek", { terminal: k.id }); }, t));
+          .child(trip ? "✉ " + trip.title : k.activity || k.state + (Number.isFinite(k.since) ? " · " + elapsed(k.since) : "")));
     }));
-    return v_flex().pl(54).pr(10).pb(10).gap(6).on_click((_e, cx) => cx.stop_propagation())
-      .when(kids.length > 0, el => el.child(tree))
-      .child(this.facts(d, t))
-      .when(agent, el => el.child(v_flex().mt(4).p(10).gap(8).rounded(10).bg(t.background).border_1().border_color(t.border)
-        .child(h_flex().p(2).gap(2).rounded(8).bg(t.raised).children(modes.map(([id, label]) => pick(id, label))))
-        .when(this.mode === "new", el => el.child(h_flex().flex_wrap().gap(6).items_center().text_size(11).text_color(t.muted)
-          .child("Template")
-          .children(templates.map(name => div().id("tpl-" + name).h(24).px(10).rounded_full().border_1().cursor_pointer()
-            .flex().items_center().text_size(11)
-            .border_color(this.template === name ? signal("working") : t.border)
-            .text_color(this.template === name ? signal("working") : t.muted)
-            .on_click((_e, cx) => { cx.stop_propagation(); this.template = name; cx.notify(); }).child(name)))))
-        .child(div().text_size(11).text_color(t.muted).child(hint))
-        .child(Textarea.new(this.input).w_full().px(8).py(6).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12))
-        .child(h_flex().gap(8).items_center()
-          .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(this.note?.ink ?? t.muted)
-            .child(this.note?.text ?? (this.mode === "new" ? "Runs in " + (d.cwd || "its home folder") : "Enter sends")))
-          .child(div().id("ov-send").h(30).px(14).rounded(8).flex().items_center().cursor_pointer()
-            .bg(t.foreground).text_color(t.background).text_size(12).font_semibold()
-            .on_click((_e, cx) => { cx.stop_propagation(); this.submit(cx); })
-            .child(this.mode === "new" ? "Start sub-agent" : "Send")))))
-      .child(h_flex().pt(2).gap(6)
+    const said = v_flex().gap(6)
+      .child(label("Last on screen"))
+      .child(v_flex().p(10).gap(1).rounded(10).bg(t.surface).font_family(mono).text_size(11.5).text_color(t.foreground)
+        .children(scr ? (scr.message.length ? scr.message.map(l => div().child(l)) : [div().text_color(t.muted).child("Nothing on screen")])
+          : [div().text_color(t.muted).child("Reading…")]));
+    const asks = scr?.options.length ? v_flex().p(12).gap(10).rounded(10).bg(signal("blocked") + "1a").border_1()
+      .border_color(signal("blocked") + "55")
+      .child(div().text_size(12.5).font_semibold().text_color(signal("blocked")).child(scr.question ?? "It asks"))
+      .child(h_flex().flex_wrap().gap(6).children(scr.options.map((op, i) => h_flex().id("opt-" + op.n).h(30).px(10).gap(6)
+        .items_center().rounded(8).cursor_pointer().text_size(12)
+        .bg(i ? t.raised : signal("blocked")).text_color(i ? t.foreground : INK).when(!i, el => el.font_semibold())
+        .on_click((_e, cx) => { cx.stop_propagation(); this.choose(d, op.n, cx); })
+        .child(div().px(4).rounded(4).bg("#00000026").text_size(10).font_family(mono).child(op.n))
+        .child(div().max_w(300).truncate().child(op.label))))) : null;
+    const composer = v_flex().gap(8)
+      .child(label(scr?.options.length ? "Or reply" : "Reply or delegate"))
+      .child(h_flex().p(2).gap(2).rounded(8).bg(t.raised).children(modes.map(([id, text]) => pick(id, text))))
+      .when(this.mode === "new", el => el.child(h_flex().flex_wrap().gap(6).items_center().text_size(11).text_color(t.muted)
+        .child("Template")
+        .children(templates.map(name => div().id("tpl-" + name).h(24).px(10).rounded_full().border_1().cursor_pointer()
+          .flex().items_center().text_size(11)
+          .border_color(this.template === name ? signal("working") : t.border)
+          .text_color(this.template === name ? signal("working") : t.muted)
+          .on_click((_e, cx) => { cx.stop_propagation(); this.template = name; cx.notify(); }).child(name)))))
+      .child(Textarea.new(this.input).w_full().px(8).py(6).rounded(8).bg(t.surface).border_1().border_color(t.border).text_size(12))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(this.note?.ink ?? t.muted)
+          .child(this.note?.text ?? (this.mode === "new" ? "Runs in " + (d.cwd || "its home folder") : "Enter sends")))
+        .child(div().id("ov-send").h(30).px(14).rounded(8).flex().items_center().cursor_pointer()
+          .bg(t.foreground).text_color(t.background).text_size(12).font_semibold()
+          .on_click((_e, cx) => { cx.stop_propagation(); this.submit(cx); })
+          .child(this.mode === "new" ? "Start sub-agent" : next ? "Send & next" : "Send")));
+    return v_flex().w(460).flex_none().h_full().min_h(0).bg(t.background).border_l_1().border_color(t.border)
+      .on_click((_e, cx) => cx.stop_propagation())
+      .child(h_flex().px(16).py(14).gap(12).items_center().border_b_1().border_color(t.border)
+        .child(avatar(d, o, 44, t.background))
+        .child(v_flex().flex_1().min_w(0).gap(2)
+          .child(div().truncate().text_size(14).font_semibold().child(d.label))
+          .child(div().truncate().text_size(11).text_color(t.muted)
+            .child([[d.machine, d.space?.name].filter(Boolean).join(" › "), d.branch, d.model].filter(Boolean).join("  ·  "))))
+        .when(left !== null, el => el.child(v_flex().items_end()
+          .child(div().font_family(mono).text_size(16).text_color(left > 50 ? signal("working") : left >= 20 ? signal("blocked") : CLASH).child(left + "%"))
+          .child(div().text_size(10).text_color(t.muted).child("context"))))
+        .child(button("ov-shut", "×", (_e, cx) => this.select(null, cx), t)))
+      .child(h_flex().px(16).h(34).gap(8).items_center().border_b_1().border_color(t.border).text_size(11.5).text_color(t.muted)
+        .child(div().font_semibold().text_color(waiting(d) || d.state === "working" ? signal(d.state) : t.muted)
+          .child((waiting(d) ? "Waiting on you" : words[d.state] ?? d.state) + (Number.isFinite(d.since) ? " · " + elapsed(d.since) : "")))
+        .when(at >= 0, el => el.child(div().child((at + 1) + " of " + q.length)))
+        .child(div().flex_1())
+        .when(q.length > 0, el => el.child(div().child(at >= 0 ? "J / K next · digits answer" : "N: next waiting"))))
+      .child(v_flex().id("ov-drawer").flex_1().min_h(0).overflow_y_scroll().p(16).gap(14)
+        .child(said)
+        .when(Boolean(asks), el => el.child(asks))
+        .when(kids.length > 0, el => el.child(v_flex().gap(4).child(label("Sub-agents")).child(tree)))
+        .when(agent, el => el.child(composer)))
+      .child(h_flex().px(16).py(10).gap(6).items_center().border_t_1().border_color(t.border)
         .child(d.pane ? button("ov-go", "Go to terminal", () => this.go(d, close), t)
           : button("ov-keep", "Open in tab", () => { close(); run("terminal.keep", { terminal: d.id }); }, t))
         .child(button("ov-peek", "Peek", () => { close(); run("terminal.peek", { terminal: d.id }); }, t))
-        .when(Boolean(this.snapshotDesks?.desks.get(d.parent)), el => el.child(button("ov-parent", "Parent", (_e, cx) =>
-          this.select(this.snapshotDesks.desks.get(d.parent), cx), t)))
+        .when(agent && d.state === "working", el => el.child(button("ov-int", "Interrupt", () => hc(["interrupt", d.id]), t)))
         .child(div().flex_1())
         .child(end));
   }
@@ -232,17 +304,29 @@ export default class Overview extends View {
     this.arrivals(snapshot.desks, cx);
     if (this.selected && !snapshot.desks.has(this.selected)) this.selected = null;
     const offline = machines().filter(x => x.layout !== "ready");
-    const body = overviewView({ m, t, W: this.width, now: Date.now(), selected: this.selected, filter: this.filter, offline,
+    const o = { m, t, W: this.width, now: Date.now(), selected: this.selected, filter: this.filter, offline,
       trips: this.trips, quietOpen: this.quietOpen,
       select: (d, cx) => this.select(d, cx),
-      toggleQuiet: (id, cx) => { if (!this.quietOpen.delete(id)) this.quietOpen.add(id); cx.notify(); },
-      expanded: (d, kids) => this.expanded(d, kids, close, t) });
-    return root.child(div().id("ov-scroll").flex_1().min_h(0).overflow_y_scroll().px(16).pb(16)
+      toggleQuiet: (id, cx) => { if (!this.quietOpen.delete(id)) this.quietOpen.add(id); cx.notify(); } };
+    const body = overviewView(o), open = this.selected && snapshot.desks.get(this.selected);
+    const kids = open ? this.family(open, snapshot.desks) : [];
+    return root.child(h_flex().flex_1().min_h(0).items_stretch().child(div().id("ov-scroll").flex_1().min_w(0).min_h(0).overflow_y_scroll().px(16).pb(16)
       .on_click((_e, cx) => { if (this.selected) this.select(null, cx); })
       .on_size_change(({ width }, cx) => {
         const w = Math.round(width / settings().zoom) - 32;
         if (w > 0 && w !== this.width) { this.width = w; cx.notify(); }
       })
-      .child(body));
+      .child(body))
+      .when(Boolean(open), el => el.child(this.drawer(open, kids, close, t, o))));
+  }
+
+  // Its sub-agents on any depth, with how deep each sits.
+  family(d, desks, depth = 1, seen = new Set([d.id])) {
+    const out = [];
+    for (const k of desks.values()) if (k.parent === d.id && !seen.has(k.id)) {
+      seen.add(k.id);
+      out.push({ d: k, depth }, ...this.family(k, desks, depth + 1, seen));
+    }
+    return out;
   }
 }
