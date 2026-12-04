@@ -1,5 +1,5 @@
 {
   "place": "none",
-  "title": "Office",
+  "title": "Overview",
   "overlay": { "kind": "dialog", "width": 0.92, "height": 0.9 }
 }

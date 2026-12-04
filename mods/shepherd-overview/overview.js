@@ -1,5 +1,4 @@
 import { div, image, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
 
 export const CLASH = "#ff5d6c";
 const INK = "#291f29";
@@ -11,7 +10,7 @@ const heads = { claude: "#d97757", codex: "#7b93f0", antigravity: "#4f8cff", ope
   gemini: "#4796e3", cursor: "#9aa3ad", amp: "#f25c38", pi: "#e2b04a", goose: "#d8d8d8", crush: "#e05dd0" };
 
 export const signal = state => colors[state] ?? colors.terminal;
-export const mark = state => marks[state] ?? "·";
+const mark = state => marks[state] ?? "·";
 export const waiting = d => d.state === "blocked" || d.state === "error";
 export const byUrgency = (a, b) => (urgency[a.state] ?? 5) - (urgency[b.state] ?? 5) || (a.since ?? Infinity) - (b.since ?? Infinity);
 // Working this long without a state change is worth a look.
@@ -44,31 +43,6 @@ export function button(id, label, click, t) {
   return div().id(id).px(9).py(4).rounded(5).cursor_pointer().bg(t.raised)
     .hover(s => s.bg(t.hover)).text_size(12).accessibility_label(label)
     .on_click((e, cx) => { cx.stop_propagation(); click(e, cx); }).child(label);
-}
-
-// A badge beside a machine or space name; clicking it opens the terminal it points at.
-export function badge(id, text, color, tip, click) {
-  return div().id(id).px(4).rounded(3).bg(color).text_color(INK).text_size(10).font_semibold().cursor_pointer()
-    .tooltip(tip).on_click((e, cx) => { cx.stop_propagation(); click(e, cx); }).child(text);
-}
-
-const pixel = (x, y, w, h, color) => div().absolute().left(x).top(y).w(w).h(h).bg(color);
-
-// A server rack for a machine, a house for a space.
-export function landmark(machine, dim) {
-  const ink = dim ? "#6d7c8f" : "#b9cbd6", lamp = dim ? "#6d7c8f" : "#9ce2cc";
-  const icon = div().relative().w(22).h(17).flex_none();
-  if (machine) return icon.child(pixel(1, 1, 19, 15, ink))
-    .children([3, 8].map(y => div().absolute().left(3).top(y).w(15).h(4).bg("#344054")
-      .child(pixel(1, 1, 2, 2, lamp)).child(pixel(6, 1, 7, 1, ink))));
-  return icon.child(pixel(2, 5, 18, 11, ink)).child(pixel(5, 2, 12, 3, ink))
-    .children([4, 9, 14].map(x => pixel(x, 7, 3, 3, "#394758"))).child(pixel(9, 12, 3, 4, "#394758"));
-}
-
-export function title(icon, name, badges, count, t, dim) {
-  return h_flex().gap(6).items_center().child(icon)
-    .child(div().flex_1().min_w(0).truncate().text_size(12).font_semibold().text_color(dim ? t.muted : t.foreground).child(name))
-    .children(badges).child(div().text_size(10).text_color(t.muted).child(count));
 }
 
 // The agent as a big head: its program's icon, moving with its state.
