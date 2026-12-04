@@ -1,44 +1,83 @@
 function label(terminal, key) {
-  try { return JSON.parse(terminal.labels?.[key]); } catch { return null; }
+  const raw = terminal.labels?.[key];
+  if (!raw) return null;
+  try { return JSON.parse(raw); } catch { return null; }
 }
 
-export function office(space, panes, terminals, agents) {
+export const floorSize = 24;
+export const listSize = 12;
+
+export function* inventorySteps(spaces, panes, terminals, agents) {
   const desks = new Map();
-  if (!space) return desks;
-  const tabs = new Map(space.tabs.map(tab => [tab.id, tab]));
+  const tabs = new Map(spaces.flatMap(space => space.tabs.map(tab => [tab.id, { tab, space }])));
+  const bySpace = new Map(spaces.map(space => [space.id, space]));
   const byPane = new Map(panes.filter(p => p.terminal).map(p => [p.terminal, p]));
   const byAddress = new Map(terminals.map(t => [t.address, t]));
   const byAgent = new Map(agents.map(a => [a.address, a]));
-  function tabFor(t) {
-    const seen = new Set();
-    while (t && !seen.has(t.address)) {
-      seen.add(t.address);
-      const pane = byPane.get(t.address);
-      if (pane) return tabs.get(pane.tab);
+  const locations = new Map();
+  function locate(t) {
+    const trail = new Set();
+    let location;
+    while (t && !trail.has(t.address)) {
+      if (locations.has(t.address)) { location = locations.get(t.address); break; }
+      trail.add(t.address);
       const prefix = t.address.slice(0, t.address.lastIndexOf("/") + 1);
       const tab = t.labels?.["herdr.tab"], group = t.labels?.["herdr.space"];
-      if (group && group !== space.id && prefix + group !== space.id) return;
-      if (tab) return tabs.get(tab) ?? tabs.get(prefix + tab);
+      const qualify = id => id && (id.includes("/") ? id : prefix + id);
+      location = tabs.get(byPane.get(t.address)?.tab) ?? tabs.get(qualify(tab));
+      if (location) break;
+      if (group || tab) {
+        location = { space: bySpace.get(qualify(group)) };
+        break;
+      }
       t = byAddress.get(t.parent);
     }
+    for (const id of trail) locations.set(id, location);
+    return location;
   }
+  let count = 0;
   for (const t of terminals) {
+    if (++count % 128 === 0) yield;
     if (t.state === "finished") continue;
-    const tab = tabFor(t);
-    if (!tab) continue;
+    const { tab, space } = locate(t) ?? {};
     const pane = byPane.get(t.address), agent = byAgent.get(t.address);
     const session = label(t, "shepherd.session");
     const report = t.report ?? {};
     const state = agent?.status ?? pane?.status ?? t.status;
     const name = pane?.name || t.labels?.["shepherd.pane-name"] || t.name || agent?.program?.name || pane?.program?.name || t.foreground?.name || t.address;
     const title = pane?.title || t.title || "";
-    desks.set(t.address, { id: t.address, tab, name, parent: t.parent, pane: pane?.pane,
+    const desk = { id: t.address, tab, space, machine: t.address.includes("/") ? t.address.split("/")[0] : "This computer",
+      since: agent?.since ?? t.status_ms, kind: report.kind, name, parent: t.parent, pane: pane?.pane,
       state: typeof state === "string" ? state : state?.state ?? "terminal",
       activity: [report.msg, report.title, title, t.foreground?.name].find(v => typeof v === "string" && v.trim()) || "",
       progress: report.progress, thinking: session?.thinking === true, branch: pane?.branch, receipt: label(t, "shepherd.handoff"),
-      launched: t.first_message?.sent === true, created: t.created_ms });
+      launched: t.first_message?.sent === true, created: t.created_ms };
+    desk.searchText = [desk.name, desk.id, desk.machine, space?.name, tab?.name, desk.branch, desk.state, desk.kind, desk.activity].join(" ").toLowerCase();
+    desks.set(t.address, desk);
   }
-  return desks;
+  const rank = { error: 0, blocked: 0, working: 1, done: 2, idle: 3 };
+  if (desks.size >= 128) yield;
+  const sorted = [...desks.values()].sort((a,b) => {
+    const ar = rank[a.state] ?? 4, br = rank[b.state] ?? 4;
+    if (ar !== br) return ar - br;
+    const age = ar === 0 ? (a.since ?? Infinity) - (b.since ?? Infinity) : (b.since ?? 0) - (a.since ?? 0);
+    return age || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  });
+  return new Map(sorted.map(d => [d.id, d]));
+}
+
+export function queue(desks, filter, query) {
+  const counts = { all: 0, attention: 0, working: 0, done: 0, idle: 0, terminal: 0 };
+  const rows = [];
+  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
+  for (const d of desks.values()) {
+    if (terms.length && !terms.every(term => d.searchText.includes(term))) continue;
+    const group = d.state === "blocked" || d.state === "error" ? "attention" : d.state;
+    counts.all++;
+    if (Object.hasOwn(counts, group)) counts[group]++;
+    if (filter === "all" || filter === group) rows.push(d);
+  }
+  return { rows, counts };
 }
 
 export function delivery(desk, desks) {

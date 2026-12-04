@@ -20,7 +20,7 @@ The **Shepherd** layout has the Workspace list, then Quota in the sidebar, and t
 | `shepherd-quota` | The focused agent's subscription quota (Claude Code, Codex, Copilot, OpenCode Go and Antigravity): what is left of its first two windows. Click for every account. |
 | `shepherd-pane` | Pane header (clone of Herdr's `pane`) with model, effort, prompt cache hit and pull request. |
 | `shepherd-tabs` | Tab bar (clone of Herdr's `tabs`) with Graph and Office buttons. A dragged tab dims and an accent line marks where it will land. |
-| `shepherd-office` | Office dialog for the current space. Each tab has a desk group. Lines connect terminals to their children. Click a desk for the latest reported activity and a shortcut to its terminal. |
+| `shepherd-office` | Searchable overview of live terminals across machines and spaces, with a pixel office for each space. Each tab has a desk group. Lines connect terminals to their children. Click a desk for the latest reported activity and a shortcut to its terminal. |
 | `reviewer` | [vytasgavelis/herdr-reviewer](https://github.com/vytasgavelis/herdr-reviewer) at `424ca3e`, in place of Changes. MIT. |
 | `git-graph` | [rabeeh-ta/herdr-git-graph](https://github.com/rabeeh-ta/herdr-git-graph) at `b70e795`, with its update check off (`CHECK = false`). MIT. |
 
@@ -28,7 +28,7 @@ Snooze an agent from its row (1 hour, tonight or tomorrow morning). It wakes whe
 
 ## Office handoffs
 
-Open **Office** beside the new-tab button. The office shows the agent’s reported message, falling back to its title or foreground program. When available, the desk details include progress and the thinking-mode setting.
+Open **Office** beside the new-tab button. Errors and blocked terminals appear first, oldest wait first. Use **By location** to find spaces with waiting agents, or search by task, machine, space or branch. Select a result to inspect its desk and follow a parent or a recorded sender. **Current office** opens the active space directly. The overview shows 12 results per page and the floor shows up to 24 desks. Machines whose space data is unavailable are marked in the overview. The office shows the agent’s reported message, falling back to its title or foreground program. When available, the desk details include progress and the thinking-mode setting.
 
 A child with a confirmed launch message gets a delivery from its parent. For later handoffs on the same core, the sender can record a successful delivery with `shepherd-handoff t7 "Review the migration"`. Call it after the task has reached the recipient. Install the helper on the sending machine. The recipient keeps the latest short title in its terminal labels. With both desks visible in the space, a new delivery moves a courier between them. Opening the dialog shows the latest available handoff without replaying it.
 

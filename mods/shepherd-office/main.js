@@ -1,7 +1,9 @@
 import { View, div, image } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, closeOverlay, panes, props, run, spaces, terminals, theme, settings } from "herdr";
-import { office, delivery } from "./scene.js";
+import { inventorySteps, delivery, floorSize } from "./scene.js";
+
+import { Overview, button } from "./overview.js";
 
 const cell = 174, row = 113;
 const paint = { floor: "#31364a", plank: "#383e51", wall: "#263044", aisle: "#79939a", light: "#eed09b" };
@@ -14,6 +16,9 @@ export default class Office extends View {
   init(_props, cx) {
     this.focus = cx.focus_handle();
     this.focus.focus();
+    this.overview = new Overview();
+    this.mode = "overview";
+    this.floorPage = 0;
     this.width = 720;
     this.seats = new Map();
     this.seen = new Map();
@@ -46,22 +51,80 @@ export default class Office extends View {
     return latest;
   }
 
-  render(cx) {
-    const t = theme(), space = spaces().find(s => s.active);
-    if (this.space !== space?.id || !this.opened) {
-      this.space = space?.id; this.opened = Date.now(); this.ready = false;
-      this.seats.clear(); this.trips.clear(); this.selected = null;
+  snapshot(allSpaces, cx) {
+    if (this.building || Date.now() < this.refreshAfter) return this.snapshotDesks;
+    const terms = terminals();
+    const steps = inventorySteps(allSpaces, panes(), terms, agents());
+    if (terms.length < 128) {
+      this.snapshotDesks = steps.next().value;
+      return this.snapshotDesks;
     }
-    const desks = office(space, panes(), terminals(), agents());
+    this.building = true;
+    const advance = cx => {
+      const result = steps.next();
+      if (!result.done) { cx.timer.after(8, advance); return; }
+      this.snapshotDesks = result.value;
+      this.building = false;
+      this.refreshAfter = Date.now() + 3000;
+      cx.timer.after(3010, cx => cx.notify());
+      cx.notify();
+    };
+    cx.timer.after(1, advance);
+    return this.snapshotDesks;
+  }
+
+  close() { this.overview.search.release(); }
+
+  render(cx) {
+    const t = theme(), allSpaces = spaces(), current = allSpaces.find(s => s.active);
+    const all = this.snapshot(allSpaces, cx);
+    const action = (id, label, click, active) => button(id, label, click, t, active);
+    const close = () => closeOverlay(props().overlay);
+    const openFloor = (space, machine, selected, cx) => {
+      this.mode = "floor"; this.room = space?.id; this.machine = machine;
+      this.floorPage = 0; this.reveal = selected; this.selected = selected; this.opened = 0;
+      this.focus.focus(); cx.notify();
+    };
+    const space = allSpaces.find(s => s.id === this.room);
+    const header = h_flex().h(43).px(14).gap(8).items_center()
+      .child(action("fleet-overview", "Overview", (_e,cx) => { this.mode = "overview"; cx.notify(); }, this.mode === "overview"))
+      .child(action("current-office", "Current office", (_e,cx) => openFloor(current, current?.machine ?? "This computer", null, cx)))
+      .child(div().flex_1().truncate().text_size(12).text_color(t.muted)
+        .child(this.mode === "overview" ? "All machines and spaces" : [this.machine, space?.name ?? "No mapped space"].join(" / ")))
+      .child(action("office-close", "Close", close));
+    const root = v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground).track_focus(this.focus)
+      .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); close(); } }).child(header);
+    if (!all) return root.child(div().p(16).text_color(t.muted).child("Loading terminals…"));
+    if (this.mode === "overview")
+      return root.child(this.overview.render(all, t, (d, cx) => openFloor(d.space, d.machine, d.id, cx)));
+
+    const room = [...all.values()].filter(d => d.space?.id === this.room && d.machine === this.machine);
+    room.sort((a,b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    if (this.reveal) {
+      this.floorPage = Math.max(0, Math.floor(room.findIndex(d => d.id === this.reveal) / floorSize));
+      this.reveal = null;
+    }
+    const lastPage = Math.max(0, Math.ceil(room.length / floorSize) - 1);
+    this.floorPage = Math.min(this.floorPage, lastPage);
+    if (!this.opened || this.lastPage !== this.floorPage) {
+      this.lastPage = this.floorPage; this.opened = Date.now(); this.ready = false;
+      this.seats.clear(); this.trips.clear();
+    }
+    const desks = new Map(room.slice(this.floorPage * floorSize, (this.floorPage + 1) * floorSize).map(d => [d.id, d]));
+    const groups = new Map();
+    for (const d of desks.values()) {
+      const id = d.tab?.id ?? "";
+      if (!groups.has(id)) groups.set(id, []);
+      groups.get(id).push(d);
+    }
     const latest = this.arrivals(desks, cx);
     const cols = Math.max(1, Math.floor((this.width - 22) / cell));
     const pos = new Map(), floor = [];
     for (let x = 0; x < this.width; x += 180)
       floor.push(image("mods/shepherd-office/windows.svg").absolute().left(x).top(0).w(180).h(58));
     let top = 68, col = 0;
-    for (const tab of space?.tabs ?? []) {
-      const members = [...desks.values()].filter(d => d.tab.id === tab.id);
-      if (!members.length) { this.seats.delete(tab.id); continue; }
+    for (const members of groups.values()) {
+      const tab = members[0].tab ?? { id: "", name: "No mapped tab" };
       const slots = this.seats.get(tab.id) ?? [];
       const ids = new Set(members.map(d => d.id));
       for (let i = 0; i < slots.length; i++) if (!ids.has(slots[i])) slots[i] = null;
@@ -122,17 +185,17 @@ export default class Office extends View {
         .child(worker().w(23).h(28)).child(div().px(4).bg(paint.light).text_color(paint.wall).text_size(12).child("✉")));
     }
     const selected = desks.get(this.selected);
+    const transfer = selected && delivery(selected, all);
+    const parent = selected && all.get(selected.parent);
+    const sender = transfer && all.get(transfer.from);
     const detail = selected ? [captions[selected.state] ?? selected.state, selected.activity, Number.isFinite(selected.progress) && selected.progress + "%", selected.branch,
-      selected.thinking && "Thinking mode enabled", desks.has(selected.parent) && ("Parent · " + desks.get(selected.parent).name)]
+      selected.thinking && "Thinking mode enabled"]
       .filter(Boolean).join("   ·   ") : "";
-    const close = () => closeOverlay(props().overlay);
-    const action = (id, label, click) => div().id(id).px(10).py(4).rounded(5).cursor_pointer().bg(t.raised)
-      .hover(s => s.bg(t.hover)).text_size(12).on_click(click).child(label);
-    return v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground).track_focus(this.focus)
-      .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); close(); } })
-      .child(h_flex().h(43).px(14).gap(9).items_center().child(div().font_semibold().child("Office"))
-        .child(div().flex_1().truncate().text_size(12).text_color(t.muted).child(space?.name ?? ""))
-        .child(action("office-close", "Close", close)))
+    return root
+      .when(lastPage > 0, el => el.child(h_flex().px(14).items_center().gap(8)
+        .child(div().flex_1().text_size(12).child(room.length + " desks · Page " + (this.floorPage + 1) + " / " + (lastPage + 1)))
+        .when(this.floorPage > 0, row => row.child(action("floor-prev", "Previous", (_e,cx) => { this.floorPage--; cx.notify(); })))
+        .when(this.floorPage < lastPage, row => row.child(action("floor-next", "Next", (_e,cx) => { this.floorPage++; cx.notify(); })))))
       .child(div().id("office-floor").flex_1().min_h(0).bg(paint.floor).overflow_y_scrollbar()
         .on_size_change(({ width }, cx) => { const logical = Math.round(width / settings().zoom); if (logical > 0 && this.width !== logical) { this.width = logical; cx.notify(); } })
         .child(div().relative().w_full().h(top).overflow_hidden().children(floor)
@@ -143,6 +206,9 @@ export default class Office extends View {
           .when(Boolean(selected), el => el.child(action("office-focus", "Go to terminal", () => {
             close(); run(selected.pane ? "pane.focus" : "agent.focus", { terminal: selected.id });
           }))))
+        .when(Boolean(parent || sender), el => el.child(h_flex().gap(6)
+          .when(Boolean(parent), line => line.child(action("inspect-parent", "Parent · " + parent.name, (_e,cx) => openFloor(parent.space, parent.machine, parent.id, cx))))
+          .when(Boolean(sender), line => line.child(action("inspect-sender", "From " + sender.name + " · " + transfer.title, (_e,cx) => openFloor(sender.space, sender.machine, sender.id, cx))))))
         .when(Boolean(detail), el => el.child(div().text_size(12).text_color(t.muted).child(detail)))
         .when(Boolean(latest), el => el.child(div().text_size(12).truncate().text_color(t.muted)
           .child(desks.get(latest.from).name + " → " + desks.get(latest.to).name + "   ·   " + latest.title))));
