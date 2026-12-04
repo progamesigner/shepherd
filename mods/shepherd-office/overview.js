@@ -1,85 +1,57 @@
 import { div } from "gpui-kit";
-import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { machines } from "herdr";
-import { queue, listSize } from "./scene.js";
+import { h_flex, v_flex } from "gpui-base";
 
-export function button(id, label, click, t, active = false) {
-  return div().id(id).px(9).py(4).rounded(5).cursor_pointer().bg(active ? t.selected : t.raised)
+const colors = { blocked: "#ffc779", error: "#ff9097", working: "#78ceba", done: "#b5c9ee", idle: "#707f98", terminal: "#657080" };
+const marks = { error: "×", blocked: "!", working: "▶", done: "✓", idle: "·", terminal: "$" };
+
+export const signal = state => colors[state] ?? colors.terminal;
+export const mark = state => marks[state] ?? "·";
+export const waiting = d => d.state === "blocked" || d.state === "error";
+
+export function elapsed(since) {
+  if (!Number.isFinite(since)) return "";
+  const mins = Math.max(0, Math.floor((Date.now() - since) / 60000));
+  return mins < 1 ? "<1m" : mins < 60 ? mins + "m" : Math.floor(mins / 60) + "h " + mins % 60 + "m";
+}
+
+export function button(id, label, click, t) {
+  return div().id(id).px(9).py(4).rounded(5).cursor_pointer().bg(t.raised)
     .hover(s => s.bg(t.hover)).text_size(12).accessibility_label(label).on_click(click).child(label);
 }
 
-function age(since) {
-  if (!Number.isFinite(since)) return "";
-  const minutes = Math.max(0, Math.floor((Date.now() - since) / 60000));
-  if (minutes < 1) return "<1m";
-  return minutes < 60 ? minutes + "m" : Math.floor(minutes / 60) + "h " + minutes % 60 + "m";
+function landmark(machine, lit) {
+  const pixel = (x,y,w,h,color) => div().absolute().left(x).top(y).w(w).h(h).bg(color);
+  const ink = lit ? "#b9cbd6" : "#8195a8", lamp = lit ? "#9ce2cc" : "#8395ac";
+  const icon = div().relative().w(22).h(17).flex_none();
+  if (machine) return icon.child(pixel(1,1,19,15,ink))
+    .children([3,8].map(y => div().absolute().left(3).top(y).w(15).h(4).bg("#344054")
+      .child(pixel(1,1,2,2,lamp)).child(pixel(6,1,7,1,ink))));
+  return icon.child(pixel(2,5,18,11,ink)).child(pixel(5,2,12,3,ink))
+    .children([4,9,14].map(x => pixel(x,7,3,3,"#394758"))).child(pixel(9,12,3,4,"#394758"));
 }
 
-export class Overview {
-  constructor() {
-    this.page = 0;
-    this.locations = false;
-    this.location = null;
-    this.filter = "all";
-    this.search = InputState.new({ placeholder: "Search task, machine, space, branch or terminal" });
-    this.search.on("change", (_e, cx) => { this.page = 0; cx.notify(); });
-  }
-
-  render(desks, t, inspect) {
-    const scoped = this.location ? [...desks.values()].filter(d =>
-      d.machine === this.location.machine && d.space?.id === this.location.space?.id) : desks;
-    const { rows, counts } = queue(scoped, this.filter, this.search.value());
-    const groups = new Map();
-    if (this.locations) for (const d of rows) {
-      const id = d.space?.id ?? ("unmapped:" + d.machine);
-      const group = groups.get(id) ?? { id, machine: d.machine, space: d.space, total: 0, waiting: 0, working: 0 };
-      group.total++;
-      if (d.state === "blocked" || d.state === "error") group.waiting++;
-      if (d.state === "working") group.working++;
-      groups.set(id, group);
-    }
-    const entries = this.locations ? [...groups.values()].sort((a,b) => b.waiting - a.waiting || b.working - a.working || b.total - a.total || a.id.localeCompare(b.id)) : rows;
-    const end = Math.max(0, Math.ceil(entries.length / listSize) - 1);
-    this.page = Math.min(this.page, end);
-    const offset = this.page * listSize;
-    const filters = { all: "All", attention: "Needs attention", working: "Working", done: "Done", idle: "Idle", terminal: "Terminals" };
-    const machineList = machines();
-    const missing = machineList.filter(m => m.layout !== "ready");
-    const line = d => {
-      const where = [d.machine, d.space?.name ?? "No mapped space", d.tab?.name].filter(Boolean).join(" / ");
-      const state = d.state === "blocked" ? d.kind || "Needs you" : d.state;
-      return h_flex().id("fleet-" + d.id).h(49).flex_none().items_center().gap(10).px(10).rounded(5)
-        .hover(s => s.bg(t.hover)).cursor_pointer().on_click((_e,cx) => inspect(d,cx))
-        .child(v_flex().w(100).flex_none().child(div().truncate().text_size(12).text_color(t[d.state] ?? t.muted).child(state))
-          .child(div().text_size(11).text_color(t.dim).child(age(d.since))))
-        .child(v_flex().flex_1().min_w(0).child(div().truncate().text_size(13).font_semibold().child(d.activity || d.name))
-          .child(div().truncate().text_size(11).text_color(t.muted).child(d.name + "   ·   " + where)))
-        .child(div().text_size(12).text_color(t.muted).child("›"));
-    };
-    const locationRow = g => h_flex().id("place-" + g.id).h(42).px(10).gap(12).items_center().cursor_pointer()
-      .hover(s => s.bg(t.hover)).on_click((_e,cx) => { this.location = g; this.locations = false; this.page = 0; cx.notify(); })
-      .child(div().flex_1().truncate().text_size(13).child(g.machine + " / " + (g.space?.name ?? "No mapped space")))
-      .child(div().text_size(12).text_color(g.waiting ? t.blocked : t.muted).child(g.waiting + " need attention"))
-      .child(div().text_size(12).text_color(t.muted).child(g.working + " working · " + g.total + " total"));
-    return v_flex().flex_1().min_h(0).px(14).py(8).gap(7)
-      .child(h_flex().gap(6).items_center()
-        .child(Input.new(this.search).flex_1().min_w(0).h(32).px(8).rounded(6).border_1().border_color(t.border).bg(t.background))
-        .child(button("by-location", this.locations ? "Show terminals" : "By location", (_e,cx) => {
-          this.locations = !this.locations; this.location = null; this.page = 0; cx.notify();
-        }, t, this.locations)))
-      .when(Boolean(this.location), el => el.child(button("clear-location",
-        (this.location?.machine ?? "") + " / " + (this.location?.space?.name ?? "No mapped space") + "   ×",
-        (_e,cx) => { this.location = null; this.page = 0; cx.notify(); }, t)))
-      .child(h_flex().gap(4).children(Object.entries(filters).map(([id, label]) =>
-        button("filter-" + id, label + " " + counts[id], (_e,cx) => { this.filter=id; this.page=0; cx.notify(); }, t, this.filter === id))))
-      .child(v_flex().id("fleet-list-" + this.page + "-" + this.filter).flex_1().min_h(0).overflow_y_scrollbar()
-        .children(entries.slice(offset, offset + listSize).map(this.locations ? locationRow : line))
-        .when(!entries.length, el => el.child(div().p(12).text_color(t.muted).child("No matching terminals."))))
-      .child(h_flex().items_center().gap(6)
-        .child(div().flex_1().text_size(11).text_color(t.muted).child(entries.length ? (offset + 1) + "–" + Math.min(offset + listSize, entries.length) + " of " + entries.length : "0 results"))
-        .when(this.page > 0, el => el.child(button("fleet-prev", "Previous", (_e,cx) => { this.page--; cx.notify(); }, t)))
-        .when(this.page < end, el => el.child(button("fleet-next", "Next", (_e,cx) => { this.page++; cx.notify(); }, t))))
-      .when(missing.length > 0, el => el.child(div().text_size(11).text_color(t.muted)
-        .child("Space data: " + missing.map(m => (m.name ?? "This computer") + " " + m.layout).join(" · "))));
-  }
+export function buildings(id, groups, active, choose, inspect, machine) {
+  return h_flex().id(id).h(machine ? 43 : 54).flex_none().px(8).gap(5).items_center().overflow_x_scroll()
+    .children(groups.map(g => {
+      const attention = (g.counts.error ?? 0) + (g.counts.blocked ?? 0);
+      const summary = Object.entries(g.counts).map(([s,n]) => n + " " + s).join(", ");
+      const lit = g.id === active;
+      const stripe = h_flex().w(116).h(machine ? 4 : 8).gap(1);
+      for (const state of Object.keys(colors)) {
+        const n = g.counts[state];
+        if (n) stripe.child(div().w(Math.max(3, Math.floor(n / g.total * 106))).h_full().bg(colors[state]));
+      }
+      return v_flex().id(id + "-" + g.id).w(130).flex_none().px(6).py(3).gap(3).rounded(3)
+        .bg(lit ? "#404c62" : "#293244").border_1().border_color(lit ? "#9aafc8" : "#38445a")
+        .accessibility_label(g.name + ", " + summary).tooltip(g.name + " · " + summary)
+        .cursor_pointer().on_click((_e,cx) => choose(g,cx))
+        .child(h_flex().items_center().gap(3)
+          .child(landmark(machine, lit))
+          .child(div().flex_1().truncate().text_size(machine ? 10 : 11).text_color("#ebeff2").child(g.name))
+          .child(div().text_size(10).text_color("#b8c7d2").child(String(g.total)))
+          .when(attention > 0, el => el.child(div().id(id + "-alert-" + g.id).px(3).bg("#ffce85").text_color("#332531")
+            .text_size(10).tooltip("Inspect longest wait · " + elapsed(g.oldest.since))
+            .on_click((_e,cx) => { cx.stop_propagation(); inspect(g.oldest,cx); }).child("!" + attention))))
+        .child(stripe);
+    }));
 }

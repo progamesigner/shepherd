@@ -1,3 +1,13 @@
+function district(id, name) {
+  return { id, name, counts: {}, total: 0, oldest: null };
+}
+
+function countDesk(group, desk) {
+  group.total++;
+  group.counts[desk.state] = (group.counts[desk.state] ?? 0) + 1;
+  if ((desk.state === "blocked" || desk.state === "error") && (!group.oldest || (desk.since ?? Infinity) < (group.oldest.since ?? Infinity))) group.oldest = desk;
+}
+
 function label(terminal, key) {
   const raw = terminal.labels?.[key];
   if (!raw) return null;
@@ -5,10 +15,20 @@ function label(terminal, key) {
 }
 
 export const floorSize = 24;
-export const listSize = 12;
+
 
 export function* inventorySteps(spaces, panes, terminals, agents) {
   const desks = new Map();
+  const sites = new Map();
+  const helpers = new Map();
+  const active = spaces.find(s => s.active);
+  if (active) {
+    const site = district(active.machine ?? "This computer", active.machine ?? "This computer");
+    const area = district(active.id, active.name);
+    area.members = [];
+    site.rooms = new Map([[area.id, area]]);
+    sites.set(site.id, site);
+  }
   const tabs = new Map(spaces.flatMap(space => space.tabs.map(tab => [tab.id, { tab, space }])));
   const bySpace = new Map(spaces.map(space => [space.id, space]));
   const byPane = new Map(panes.filter(p => p.terminal).map(p => [p.terminal, p]));
@@ -52,32 +72,30 @@ export function* inventorySteps(spaces, panes, terminals, agents) {
       activity: [report.msg, report.title, title, t.foreground?.name].find(v => typeof v === "string" && v.trim()) || "",
       progress: report.progress, thinking: session?.thinking === true, branch: pane?.branch, receipt: label(t, "shepherd.handoff"),
       launched: t.first_message?.sent === true, created: t.created_ms };
-    desk.searchText = [desk.name, desk.id, desk.machine, space?.name, tab?.name, desk.branch, desk.state, desk.kind, desk.activity].join(" ").toLowerCase();
     desks.set(t.address, desk);
+    let site = sites.get(desk.machine);
+    if (!site) {
+      site = district(desk.machine, desk.machine);
+      site.rooms = new Map();
+      sites.set(site.id, site);
+    }
+    const roomId = space?.id ?? "";
+    let room = site.rooms.get(roomId);
+    if (!room) {
+      room = district(roomId, space?.name ?? "No mapped space");
+      room.members = [];
+      site.rooms.set(roomId, room);
+    }
+    if (desk.parent) {
+      const team = helpers.get(desk.parent) ?? district(desk.parent, "");
+      countDesk(team, desk);
+      helpers.set(desk.parent, team);
+    }
+    countDesk(site, desk);
+    countDesk(room, desk);
+    room.members.push(desk);
   }
-  const rank = { error: 0, blocked: 0, working: 1, done: 2, idle: 3 };
-  if (desks.size >= 128) yield;
-  const sorted = [...desks.values()].sort((a,b) => {
-    const ar = rank[a.state] ?? 4, br = rank[b.state] ?? 4;
-    if (ar !== br) return ar - br;
-    const age = ar === 0 ? (a.since ?? Infinity) - (b.since ?? Infinity) : (b.since ?? 0) - (a.since ?? 0);
-    return age || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-  });
-  return new Map(sorted.map(d => [d.id, d]));
-}
-
-export function queue(desks, filter, query) {
-  const counts = { all: 0, attention: 0, working: 0, done: 0, idle: 0, terminal: 0 };
-  const rows = [];
-  const terms = query.toLowerCase().trim().split(/\s+/).filter(Boolean);
-  for (const d of desks.values()) {
-    if (terms.length && !terms.every(term => d.searchText.includes(term))) continue;
-    const group = d.state === "blocked" || d.state === "error" ? "attention" : d.state;
-    counts.all++;
-    if (Object.hasOwn(counts, group)) counts[group]++;
-    if (filter === "all" || filter === group) rows.push(d);
-  }
-  return { rows, counts };
+  return { desks, sites, helpers };
 }
 
 export function delivery(desk, desks) {
