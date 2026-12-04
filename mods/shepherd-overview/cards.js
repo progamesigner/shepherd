@@ -1,9 +1,10 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { CLASH, byUrgency, character, collisions, elapsed, signal, stuck, waiting } from "./overview.js";
+import { CLASH, badge, character, collisions, elapsed, ring, signal, stuck, waiting } from "./overview.js";
 
-const COLUMN = 360, CARD = 300, GAP = 16;
+const COLUMN = 400, CARD = 340, GAP = 16;
 const BUSY = new Set(["working", "blocked", "error", "done"]);
+export const HANDOFF = "#eed09b";
 const words = { blocked: "Needs you", error: "Error", working: "Working", done: "Done", idle: "Idle", terminal: "Terminal" };
 
 export const FILTERS = [
@@ -20,14 +21,13 @@ function family(d, kidsOf, depth = 0, seen = new Set()) {
   return [{ d, depth }, ...(kidsOf.get(d.id) ?? []).flatMap(k => family(k, kidsOf, depth + 1, seen))];
 }
 
-function weight(desks, clash) {
-  let w = 0;
-  for (const d of desks) w += waiting(d) ? 1000 : clash.has(d.id) ? 100 : d.state === "working" ? 10 : d.state === "done" ? 1 : 0;
-  return w;
-}
-
-// Machines, their spaces and the agents to draw, filtered and ordered by what needs attention.
-export function model(snapshot, filter) {
+// Machines, their spaces and the agents to draw, filtered, in the sidebar's order.
+export function model(snapshot, filter, order, saved = []) {
+  const spaceRank = new Map(order.map((s, i) => [s.id, i]));
+  const tabRank = new Map(order.flatMap(s => s.tabs.map(tab => tab.id)).map((id, i) => [id, i]));
+  // The sidebar's machine order ("" is this computer); unlisted ones follow by name.
+  const machineRank = new Map(saved.map((m, i) => [m || "This computer", i]));
+  const rank = (map, id) => map.get(id) ?? Infinity;
   const all = [...snapshot.desks.values()], clash = collisions(all);
   const test = FILTERS.find(f => f.id === filter)?.test;
   const counts = Object.fromEntries(FILTERS.map(f => [f.id, all.filter(d => f.test(d, clash)).length]));
@@ -40,17 +40,19 @@ export function model(snapshot, filter) {
       let roots = room.members.filter(d => !ids.has(d.parent)).map(d => ({ d, tree: family(d, kidsOf) }));
       if (test) roots = roots.filter(r => r.tree.some(x => test(x.d, clash)));
       if (!roots.length) continue;
-      roots.sort((a, b) => weight(b.tree.map(x => x.d), clash) - weight(a.tree.map(x => x.d), clash) || byUrgency(a.d, b.d));
+      roots.sort((a, b) => rank(tabRank, a.d.tab?.id) - rank(tabRank, b.d.tab?.id) || (a.d.created ?? 0) - (b.d.created ?? 0));
       const members = roots.flatMap(r => r.tree.map(x => x.d));
-      spaces.push({ room, roots, clash: members.filter(d => clash.has(d.id)).length, hidden: !room.id,
-        weight: room.id ? weight(members, clash) : -1 });
+      spaces.push({ room, roots, clash: members.filter(d => clash.has(d.id)).length, hidden: !room.id });
     }
     if (!spaces.length) continue;
-    spaces.sort((a, b) => b.weight - a.weight);
+    // Hidden terminals have no place in the sidebar, so they go last.
+    spaces.sort((a, b) => (a.hidden ? Infinity : rank(spaceRank, a.room.id)) - (b.hidden ? Infinity : rank(spaceRank, b.room.id)));
     const members = spaces.flatMap(s => s.roots.flatMap(r => r.tree.map(x => x.d)));
-    machines.push({ site, spaces, members, busy: members.some(d => BUSY.has(d.state)), weight: weight(members, clash) });
+    machines.push({ site, spaces, members, busy: members.some(d => BUSY.has(d.state)) });
   }
-  machines.sort((a, b) => b.weight - a.weight || b.members.length - a.members.length);
+  const local = x => x.site.id === "This computer" ? 0 : 1;
+  machines.sort((a, b) => rank(machineRank, a.site.id) - rank(machineRank, b.site.id) || local(a) - local(b)
+    || a.site.name.localeCompare(b.site.name));
   return { machines, clash, counts, total: all.length };
 }
 
@@ -60,35 +62,56 @@ function summary(members) {
   return [members.length + " terminals", work && work + " working", wait && wait + " need you", done && done + " done"].filter(Boolean).join(" · ");
 }
 
+// An agent's head in a ring that shows how much context it has left, with its tag outside.
+export function avatar(d, o, size, edge) {
+  const { t, now } = o, inner = Math.round(size * 0.6);
+  const color = o.m.clash.has(d.id) ? CLASH : BUSY.has(d.state) ? signal(d.state) : d.program?.agent ? "#8a91a0" : t.border;
+  const left = Number.isFinite(d.ctx) ? Math.max(0, 100 - d.ctx) / 100 : 1, trip = o.trips.get(d.id), tag = badge(d, now, edge);
+  return div().relative().size(size).flex_none().rounded_full().bg(t.raised)
+    .child(ring(size, 3, color, left, t.border))
+    .child(div().absolute().inset_0().flex().items_center().justify_center().child(character(d, inner, now, false)))
+    .when(Boolean(trip), el => el
+      .child(div().absolute().inset_0().rounded_full().border_2().border_color(HANDOFF).loop("opacity", { from: 0, to: 1, period: 700 }))
+      .child(div().absolute().top(-6).px(3).rounded(3).bg(HANDOFF).text_color("#263044").text_size(9).font_bold().child("✉")
+        .loop("left", { from: -22, to: size - 10, period: 1400 })))
+    .when(Boolean(tag), el => el.child(tag));
+}
+
 function row(r, o) {
-  const { d, tree } = r, { t, now } = o, kids = tree.slice(1), on = o.selected === d.id;
-  const ring = o.m.clash.has(d.id) ? CLASH : BUSY.has(d.state) ? signal(d.state) : t.border;
+  const { d, tree } = r, { t, now } = o, kids = tree.slice(1).filter(x => x.depth === 1), on = o.selected === d.id;
   const trip = o.trips.get(d.id), long = stuck(d, now);
   const sub = trip ? "✉ " + trip.title : waiting(d) ? words[d.state] + " · " + elapsed(d.since)
     : (d.activity || words[d.state] || d.state) + (long ? " · no change for " + elapsed(d.since) : "");
-  const ink = trip ? "#eed09b" : waiting(d) || d.state === "working" || d.state === "done" ? signal(d.state) : t.muted;
-  const pile = h_flex().pl(6).flex_none().items_center()
-    .children(kids.slice(0, 4).map(({ d: k }) => div().size(22).ml(-6).rounded_full().border_2().border_color(t.surface).bg(t.raised)
-      .flex().items_center().justify_center().child(character(k, 13, now))))
-    .when(kids.length > 4, el => el.child(div().pl(4).text_size(11).text_color(t.muted).child("+" + (kids.length - 4))));
+  const ink = trip ? HANDOFF : waiting(d) || d.state === "working" || d.state === "done" ? signal(d.state) : t.muted;
+  // Sub-agents hang off a line to the right; an envelope runs along it while a handoff lands.
+  const link = (k, w) => div().relative().w(w).h(2).flex_none().bg(t.border)
+    .when(o.trips.get(k.id)?.from === d.id, el => el.child(div().absolute().top(-6).px(2).rounded(3).bg(HANDOFF)
+      .text_color("#263044").text_size(8).font_bold().child("✉").loop("left", { from: -4, to: w - 6, period: 900 })));
+  const all = tree.length - 1;
+  const pile = h_flex().pl(4).flex_none().items_center()
+    .children(kids.slice(0, 4).map(({ d: k }, i) => h_flex().items_center()
+      .child(link(k, i ? 6 : 14))
+      .child(div().size(22).rounded_full().bg(t.raised).flex().items_center().justify_center().child(character(k, 13, now, false)))))
+    .when(all > Math.min(4, kids.length), el => el.child(div().pl(5).text_size(11).text_color(t.muted)
+      .child("+" + (all - Math.min(4, kids.length)))));
   return v_flex().rounded(10).when(on, el => el.bg(t.hover))
-    .child(h_flex().id("row-" + d.id).gap(10).px(8).py(6).items_center().rounded(10).cursor_pointer()
+    .child(h_flex().id("row-" + d.id).gap(12).px(8).py(6).items_center().rounded(10).cursor_pointer()
       .when(!on, el => el.hover(s => s.bg(t.hover)))
-      .tooltip(d.label + " · " + (words[d.state] ?? d.state) + (o.m.clash.has(d.id) ? "\nShares a checkout with another working agent" : ""))
+      .tooltip(d.label + " · " + (words[d.state] ?? d.state) + (Number.isFinite(d.ctx) ? " · context " + (100 - d.ctx) + "% left" : "")
+        + (o.m.clash.has(d.id) ? "\nShares a checkout with another working agent" : ""))
       .on_click((_e, cx) => { cx.stop_propagation(); o.select(on ? null : d, cx); })
-      .child(div().size(36).flex_none().rounded_full().border_2().border_color(ring).bg(t.raised)
-        .flex().items_center().justify_center().child(character(d, 22, now)))
+      .child(avatar(d, o, 38, on ? t.hover : t.surface))
       .child(v_flex().flex_1().min_w(0)
         .child(div().truncate().text_size(13).font_semibold().child(d.label))
         .child(div().truncate().text_size(11).text_color(ink).child(sub)))
-      .when(kids.length > 0, el => el.child(pile)))
-    .when(on, el => el.child(o.expanded(d, kids)));
+      .when(all > 0, el => el.child(pile)))
+    .when(on, el => el.child(o.expanded(d, tree.slice(1))));
 }
 
 function card(s, o) {
   const { t } = o, edge = s.clash ? CLASH + "66" : t.border;
   const count = s.roots.reduce((n, r) => n + r.tree.length, 0);
-  return v_flex().flex_1().min_w(0).p(10).gap(2).rounded(14).bg(t.surface).border_1().border_color(edge)
+  return v_flex().w_full().min_w(0).p(10).gap(2).rounded(14).bg(t.surface).border_1().border_color(edge)
     .child(h_flex().gap(8).px(4).pb(4).items_center()
       .when(!s.room.id, el => el.tooltip("Running in herdr-core without a space, so Herdr's sidebar does not show them"))
       .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(s.hidden ? t.muted : t.foreground).child(s.room.name))
@@ -97,27 +120,26 @@ function card(s, o) {
     .children(s.roots.map(r => row(r, o)));
 }
 
-// One machine: its name, then its space cards; wide columns pair narrow cards side by side.
+// Rough card height, so the masonry can put each card in the shorter stack.
+// Leaves the open agent out, so opening or closing one never moves a card to the other stack.
+const guess = s => 44 + 64 * s.roots.length;
+
+// One machine: its name, then its space cards; a wide column stacks them in two masonry columns.
 function column(m, w, o) {
-  const { t } = o, pair = w >= CARD * 2 + 12, dot = m.members.some(waiting) ? signal("blocked")
+  const { t } = o, dot = m.members.some(waiting) ? signal("blocked")
     : m.members.some(d => d.state === "working") ? signal("working") : m.busy ? signal("done") : t.muted;
-  const lines = [];
-  let held = null;
+  const stacks = w >= CARD * 2 + 12 ? [[], []] : [[]], heights = stacks.map(() => 0);
   for (const s of m.spaces) {
-    const wide = pair && (s.roots.some(r => r.tree.some(x => x.d.id === o.selected)) || s.roots.length >= 5);
-    if (!pair || wide) {
-      if (held) { lines.push(h_flex().gap(12).items_start().child(card(held, o)).child(div().flex_1())); held = null; }
-      lines.push(card(s, o));
-    } else if (held) { lines.push(h_flex().gap(12).items_start().child(card(held, o)).child(card(s, o))); held = null; }
-    else held = s;
+    const i = heights.indexOf(Math.min(...heights));
+    stacks[i].push(card(s, o));
+    heights[i] += guess(s) + 12;
   }
-  if (held) lines.push(h_flex().gap(12).items_start().child(card(held, o)).child(div().flex_1()));
   return v_flex().flex_1().min_w(0).gap(10)
     .child(h_flex().gap(8).px(4).items_center()
       .child(div().size(8).flex_none().rounded_full().bg(dot))
       .child(div().text_size(14).font_semibold().child(m.site.name))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(summary(m.members))))
-    .children(lines);
+    .child(h_flex().gap(12).items_start().children(stacks.map(cards => v_flex().flex_1().min_w(0).gap(12).children(cards))));
 }
 
 export function overviewView(o) {

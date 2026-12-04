@@ -1,11 +1,12 @@
-import { View, div } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex, TextareaState, Textarea } from "gpui-base";
-import { agents, closeOverlay, hc, machines, panes, props, run, settings, spaces, terminals, theme, window } from "herdr";
+import { agents, closeOverlay, hc, machines, panes, props, run, settings, shared, spaces, terminals, theme, window } from "herdr";
 import { delivery, inventorySteps } from "./scene.js";
-import { CLASH, button, character, elapsed, signal, where } from "./overview.js";
-import { FILTERS, model, overviewView } from "./cards.js";
+import { CLASH, INK, button, character, elapsed, signal, where } from "./overview.js";
+import { FILTERS, HANDOFF, model, overviewView } from "./cards.js";
 
 const key = e => JSON.stringify([e.from, e.to, e.at, e.title]);
+const words = { blocked: "Needs you", error: "Error", working: "Working", done: "Done", idle: "Idle", terminal: "Running" };
 const machineOf = id => id.includes("/") ? id.slice(0, id.indexOf("/")) : null;
 // With --on, the remote core names its terminals without the machine prefix.
 
@@ -125,6 +126,26 @@ export default class Overview extends View {
     if (this.selected) this.select(null, cx); else close();
   }
 
+  // Where it runs and what with, one labeled line each.
+  facts(d, t) {
+    const line = (icon, label, value, mono, tag) => h_flex().h(22).gap(10).items_center().text_size(12)
+      .child(h_flex().w(84).flex_none().gap(6).items_center().text_color(t.muted)
+        .child(svg("mods/shepherd-overview/icons/" + icon + ".svg").size(13)).child(label))
+      .child(div().flex_1().min_w(0).truncate().when(mono, el => el.font_family(settings().font_family).text_size(11.5)).child(value))
+      .when(Boolean(tag), el => el.child(div().flex_none().px(6).rounded_full().bg(tag.color + "26").text_color(tag.color)
+        .text_size(10).font_semibold().child(tag.text)));
+    const left = Number.isFinite(d.ctx) ? 100 - d.ctx : null;
+    const home = d.cwd.replace(/^\/(home|Users)\/[^/]+(?=\/|$)/, "~").replace(/^C:\\Users\\[^\\]+/i, "~");
+    return v_flex().py(6).px(10).gap(2).rounded(8).bg(t.background).border_1().border_color(t.border)
+      .child(line("where", "Where", where(d) || "Hidden terminal"))
+      .when(Boolean(d.cwd), el => el.child(line("folder", "Path", home, true)))
+      .when(Boolean(d.branch), el => el.child(line("branch", "Branch", d.branch, true)))
+      .when(Boolean(d.model), el => el.child(line("model", "Model", [d.model, d.effort].filter(Boolean).join(" · "))))
+      .when(left !== null, el => el.child(line("context", "Context", d.ctx + "% used", true,
+        { text: left + "% left", color: left > 50 ? signal("working") : left >= 20 ? signal("blocked") : CLASH })))
+      .when(Number.isFinite(d.since), el => el.child(line("clock", "Since", (words[d.state] ?? d.state) + " for " + elapsed(d.since))));
+  }
+
   // The open agent: its sub-agents, a box to message or delegate, and what to do with it.
   expanded(d, kids, close, t) {
     this.kids = kids.map(x => x.d);
@@ -140,17 +161,25 @@ export default class Overview extends View {
     const hint = this.mode === "new" ? "Task for a new " + this.template + " sub-agent"
       : this.mode === "all" ? "Message every sub-agent" : "Message " + d.label;
     const end = this.ending === d.id
-      ? button("ov-kill", "Confirm end", () => { this.ending = null; run("terminal.kill", { terminal: d.id }); }, t).text_color(CLASH)
-      : button("ov-end", kids.length ? "End tree" : "End", (_e, cx) => { this.ending = d.id; cx.notify(); }, t);
-    return v_flex().pl(54).pr(10).pb(10).gap(6).on_click((_e, cx) => cx.stop_propagation())
-      .child(div().truncate().text_size(10).text_color(t.muted)
-        .child([where(d), d.model, d.branch, d.cwd].filter(Boolean).join("  ·  ")))
-      .children(kids.map(({ d: k, depth }) => h_flex().id("kid-" + k.id).gap(8).pl((depth - 1) * 16).items_center().text_size(12)
+      ? button("ov-kill", "Confirm end", () => { this.ending = null; run("terminal.kill", { terminal: d.id }); }, t)
+        .bg(CLASH).text_color(INK).font_semibold()
+      : button("ov-end", kids.length ? "End tree" : "End", (_e, cx) => { this.ending = d.id; cx.notify(); }, t).text_color(CLASH);
+    // Sub-agents hang from a line under the open agent; an envelope runs down it while a handoff lands.
+    const tree = v_flex().relative().ml(-35).children(kids.map(({ d: k, depth }, i) => {
+      const x = (depth - 1) * 20, trip = this.trips.get(k.id);
+      return h_flex().id("kid-" + k.id).relative().h(32).pl(x + 26).gap(8).items_center().text_size(12)
+        .child(div().absolute().left(x + 9).top(i ? -16 : -24).w(14).h(i ? 32 : 40).border_l_2().border_b_2().rounded_bl(6).border_color(t.border))
+        .when(Boolean(trip), el => el.child(div().absolute().left(x + 4).px(2).rounded(3).bg(HANDOFF).text_color(INK)
+          .text_size(8).font_bold().child("✉").loop("top", { from: -14, to: 8, period: 1100 })))
         .child(character(k, 18, Date.now()))
         .child(div().flex_none().font_semibold().child(k.label))
-        .child(div().flex_1().min_w(0).truncate().text_color(k.state === "working" ? signal("working") : t.muted)
-          .child(k.activity || k.state + (Number.isFinite(k.since) ? " · " + elapsed(k.since) : "")))
-        .child(button("kid-peek-" + k.id, "Peek", () => { close(); run("terminal.peek", { terminal: k.id }); }, t))))
+        .child(div().flex_1().min_w(0).truncate().text_color(trip ? HANDOFF : k.state === "working" ? signal("working") : t.muted)
+          .child(trip ? "✉ " + trip.title : k.activity || k.state + (Number.isFinite(k.since) ? " · " + elapsed(k.since) : "")))
+        .child(button("kid-peek-" + k.id, "Peek", () => { close(); run("terminal.peek", { terminal: k.id }); }, t));
+    }));
+    return v_flex().pl(54).pr(10).pb(10).gap(6).on_click((_e, cx) => cx.stop_propagation())
+      .when(kids.length > 0, el => el.child(tree))
+      .child(this.facts(d, t))
       .when(agent, el => el.child(v_flex().mt(4).p(10).gap(8).rounded(10).bg(t.background).border_1().border_color(t.border)
         .child(h_flex().p(2).gap(2).rounded(8).bg(t.raised).children(modes.map(([id, label]) => pick(id, label))))
         .when(this.mode === "new", el => el.child(h_flex().flex_wrap().gap(6).items_center().text_size(11).text_color(t.muted)
@@ -175,15 +204,16 @@ export default class Overview extends View {
         .child(button("ov-peek", "Peek", () => { close(); run("terminal.peek", { terminal: d.id }); }, t))
         .when(Boolean(this.snapshotDesks?.desks.get(d.parent)), el => el.child(button("ov-parent", "Parent", (_e, cx) =>
           this.select(this.snapshotDesks.desks.get(d.parent), cx), t)))
+        .child(div().flex_1())
         .child(end));
   }
 
   render(cx) {
     const t = theme(), close = () => closeOverlay(props().overlay);
-    const snapshot = this.snapshot(spaces(), cx);
+    const order = spaces(), snapshot = this.snapshot(order, cx);
     const root = v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground).track_focus(this.focus)
       .on_key_down((e, cx) => this.keys(e, cx, close));
-    const m = snapshot && model(snapshot, this.filter);
+    const m = snapshot && model(snapshot, this.filter, order, shared("machines.order") ?? []);
     const chip = f => {
       const on = this.filter === f.id, n = m?.counts[f.id] ?? 0;
       return div().id("filter-" + f.id).h(28).px(12).rounded_full().flex().items_center().cursor_pointer()
