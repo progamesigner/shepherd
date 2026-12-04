@@ -21,7 +21,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, exec, run, theme, shared, setShared, openOverlay, closeOverlay, props, window, home } from "herdr";
+import { agents, terminals, panes, focused, machines, spaces, exec, run, theme, shared, setShared, openOverlay, closeOverlay, props, window, home, layout, updates } from "herdr";
 
 const STORE = "shepherd.quota";
 const FRESH_MS = 10 * 60000; // a label newer than this needs no fallback
@@ -136,8 +136,16 @@ const SPAN = { five_hour: 5 * HOUR, seven_day: 7 * 24 * HOUR, day: 24 * HOUR };
 const ACTIONS = {
   settings: () => run("app.settings"),
   machines: () => run("mod.open", { name: "machine-add" }),
-  commands: () => run("app.palette"),
 };
+
+function findSidebar(node) {
+  if (node?.id === "sidebar") return node;
+  for (const child of node?.children ?? []) {
+    const found = findSidebar(child);
+    if (found) return found;
+  }
+  return null;
+}
 
 const machineOf = (address) => (address?.includes("/") ? address.slice(0, address.indexOf("/")) : "");
 
@@ -672,6 +680,50 @@ export default class Quota extends View {
       .when(Boolean(label), (el) => el.child(label));
   }
 
+  machineMenu(t) {
+    const close = () => closeOverlay(props().overlay);
+    const active = spaces().find((space) => space.active)?.machine ?? null;
+    const byMachine = new Map([[null, null]]);
+    for (const space of spaces()) {
+      const name = space.machine ?? null;
+      if (!byMachine.get(name) || space.active) byMachine.set(name, space);
+    }
+    for (const machine of machines()) if (machine.name && !byMachine.has(machine.name)) byMachine.set(machine.name, null);
+    const choices = [...byMachine].sort(([a], [b]) => a === null ? -1 : b === null ? 1 : a.localeCompare(b));
+    const row = (id, label, icon, checked, action) => h_flex().id(id).h(28).px(8).gap(8).flex_none().items_center().rounded(6)
+      .text_size(12.5).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .on_click(action)
+      .child(svg(`mods/workspace-chrome/${icon}.svg`).size(14).flex_none())
+      .child(div().flex_1().min_w(0).truncate().child(label))
+      .when(checked, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none()));
+    return v_flex().id("machine-menu").size_full().min_h(0).p(5).gap(1).bg(t.popover).text_size(12.5)
+      .on_key_down((e) => { if (e.key === "escape") close(); })
+      .children([
+        ...choices.map(([name, space]) => row(`machine-choice-${name ?? "local"}`, name ?? "This computer", name ? "server" : "monitor", name === active, () => {
+          close();
+          if (space) run("space.select", { id: space.id });
+          else run("space.new", { machine: name ?? "" });
+        })),
+        div().h(1).mx(4).my(3).flex_none().bg(t.border),
+        row("machine-add", "Add machine", "plus", false, () => { close(); ACTIONS.machines(); }),
+        row("machine-manage", "Manage machines", "settings", false, () => { close(); run("app.settings", { section: "machines" }); }),
+      ]);
+  }
+
+  machineButton(t, narrow) {
+    const machine = spaces().find((space) => space.active)?.machine ?? null;
+    const count = new Set([null, ...spaces().map((space) => space.machine ?? null), ...machines().map((item) => item.name).filter(Boolean)]).size;
+    return h_flex().id("machines").h(28).min_w(0).gap(7).items_center().rounded(6)
+      .when(narrow, (el) => el.w(22).flex_none().justify_center())
+      .when(!narrow, (el) => el.flex_1().px(8))
+      .text_size(12.5).text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
+      .tooltip(machine ?? "This computer")
+      .on_click(() => openOverlay({ mod: "shepherd-quota", kind: "popup", width: 240, height: Math.min(360, 79 + count * 29), props: { machineMenu: true } }))
+      .child(svg(`mods/workspace-chrome/${machine ? "server" : "monitor"}.svg`).size(14).flex_none())
+      .when(!narrow, (el) => el.child(div().flex_1().min_w(0).truncate().child(machine ?? "This computer"))
+        .child(svg("mods/workspace-chrome/chevron-down.svg").size(12).flex_none()));
+  }
+
   openAll(count) {
     openOverlay({ mod: "shepherd-quota", kind: "dialog", width: 640, height: Math.min(680, 150 + Math.max(1, count) * 58), props: { all: true } });
   }
@@ -680,6 +732,7 @@ export default class Quota extends View {
     const t = theme();
     const now = Date.now();
     const list = entries(now);
+    if (props()?.machineMenu) return this.machineMenu(t);
     if (props()?.all) return this.usageWindow(t, list, now);
     // The Usage window's refresh: ask every login again, now.
     const asked = shared(REFRESH);
@@ -693,7 +746,13 @@ export default class Quota extends View {
       this.fallback(cx);
     }
     const focus = subject(list);
-    const line = focus.entry ? div().flex_1().min_w(0).child(this.compact(t, focus.entry))
+    // The rail (a sidebar under 160 px): the quota's icon, then the two buttons side by side.
+    const narrow = (findSidebar(layout())?.size?.px ?? 268) < 160;
+    const settings = this.footButton(t, "settings", "Settings", "settings", null, ACTIONS.settings).relative()
+      .when(narrow, (el) => el.w(22))
+      .when(Boolean(updates()?.app?.ready), (el) => el.child(div().absolute().top(4).right(4).size(5).rounded_full().bg(t.accent)));
+    const line = narrow ? h_flex().flex_1().justify_center().child(focus.entry ? providerIcon(t, focus.entry.provider, 14) : focus.provider ? (programIcon(t, focus.program, 14) ?? providerIcon(t, focus.provider, 14)) : terminalIcon(t, 14))
+      : focus.entry ? div().flex_1().min_w(0).child(this.compact(t, focus.entry))
       : focus.provider ? h_flex().flex_1().min_w(0).gap(8).items_center()
         .child(programIcon(t, focus.program, 14) ?? providerIcon(t, focus.provider, 14))
         .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child("Waiting for quota"))
@@ -708,17 +767,17 @@ export default class Quota extends View {
       .id("foot")
       .size_full()
       .px(8)
-      .pt(6)
-      .pb(6)
-      .gap(2)
+      .py(4)
       .justify_end()
       .bg(t.chrome)
       .border_t(1)
       .border_color(t.border)
+      .shadow_md()
+      .when(narrow, (el) => el.px(0))
       .child(h_flex()
         .id("quota")
-        .h(26)
-        .px(8)
+        .h(28)
+        .px(narrow ? 0 : 8)
         .flex_none()
         .items_center()
         .rounded(6)
@@ -727,10 +786,8 @@ export default class Quota extends View {
         .tooltip(tooltip)
         .on_click(() => this.openAll(list.length))
         .child(line))
-      .child(h_flex().h(32).flex_none().items_center().gap(2)
-        .child(this.footButton(t, "settings", "Settings", "settings", "Settings", ACTIONS.settings))
-        .child(div().flex_1())
-        .child(this.footButton(t, "machines", "Add a machine", "server", null, ACTIONS.machines))
-        .child(this.footButton(t, "commands", "Commands", "command", null, ACTIONS.commands)));
+      .child(h_flex().h(28).flex_none().items_center().gap(2).when(narrow, (el) => el.justify_center())
+        .child(this.machineButton(t, narrow))
+        .child(settings));
   }
 }
