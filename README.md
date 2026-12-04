@@ -28,7 +28,7 @@ Snooze an agent from its row (1 hour, tonight or tomorrow morning). It wakes whe
 
 ## Office
 
-Open **Office** beside the new-tab button. Machines, then their spaces, take room in proportion to how many terminals they hold. Each agent is its program's icon (Claude Code, Codex, Copilot and so on): it hops while working, shakes with a flashing **!** when it needs you, dozes when idle and shows **✓** when it finished unseen. Plain terminals show as **$** screens. A few terminals get cards with their name and latest activity; many shrink to colored squares.
+Open **Office** beside the new-tab button. Machines, then their spaces, take room in proportion to how many terminals they hold. Each agent is its program's icon (Claude Code, Codex, Copilot and so on): it hops while working, shakes with a flashing **!** when it needs you, dozes when idle and shows **✓** when it finished unseen. Plain terminals show as **$** screens. **Hidden terminals** holds those running in herdr-core without a space, which Herdr's sidebar does not show. A few terminals get cards with their name and latest activity; many shrink to colored squares.
 
 A red border marks two agents working in the same folder or worktree, where they can overwrite each other. An hourglass or amber border marks an agent working 45 minutes with no state change. Beside each machine and space name, **! n** counts agents that need you and **⚠ n** agents sharing a checkout; click either to open the longest wait or the first clash. Clicking a terminal opens its details next to it, with **Go to terminal**, **Peek** and its parent. Enter goes and `p` peeks; Esc closes the details, then the dialog.
 

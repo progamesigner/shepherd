@@ -102,7 +102,9 @@ export function mapView(o) {
   for (const r of map.rooms) {
     const { room, x, y, w, h } = r, wait = (room.counts.blocked ?? 0) + (room.counts.error ?? 0), key = r.machine + "|" + room.id;
     els.push(div().absolute().left(x).top(y).w(w).h(h).rounded(4).bg(t.surface).border_1().border_color(t.border)
-      .child(div().w_full().h(22).px(5).flex().items_center().child(div().flex_1().min_w(0).child(title(landmark(false), room.name, [
+      .child(div().id("room-" + key).w_full().h(22).px(5).flex().items_center()
+        .when(!room.id, el => el.tooltip("Running in herdr-core without a space, so Herdr's sidebar does not show them"))
+        .child(div().flex_1().min_w(0).child(title(landmark(false), room.name, [
         wait && badge("wait-" + key, "! " + wait, signal("blocked"), "Open the longest wait", (_e, cx) => o.select(room.oldest, cx)),
         r.clash.size && badge("clash-" + key, "⚠ " + r.clash.size, CLASH, "Agents sharing a checkout",
           (_e, cx) => o.select(map.cells.get([...r.clash][0])?.desk, cx)),

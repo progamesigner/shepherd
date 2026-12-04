@@ -81,7 +81,7 @@ export function* inventorySteps(spaces, panes, terminals, agents) {
     const roomId = space?.id ?? "";
     let room = site.rooms.get(roomId);
     if (!room) {
-      room = district(roomId, space?.name ?? "No mapped space");
+      room = district(roomId, space?.name ?? "Hidden terminals");
       room.members = [];
       site.rooms.set(roomId, room);
     }
