@@ -738,11 +738,12 @@ export default class Agents extends View {
       .mt(2)
       .px(8)
       .when(grouped, (el) => el.ml(12))
-      .h(42)
+      .h(28)
       .flex_none()
-      .rounded(8)
+      .rounded(7)
       .items_center()
-      .gap(9)
+      .gap(8)
+      .when(Boolean(second), (el) => el.tooltip(second))
       .when(ctx.focusedPane === p.pane, (el) => el.bg(t.selected))
       .cursor_pointer()
       .hover((s) => s.bg(t.hover))
@@ -754,14 +755,7 @@ export default class Agents extends View {
       .on_click(() => run("pane.focus", { pane: p.pane }))
       .on_mouse_down("right", this.rowMenu(ctx, p.tab, p.pane, p.terminal))
       .child(hovered && p.terminal ? div().size(16).flex_none() : pic)
-      .child(
-        v_flex()
-          .flex_1()
-          .min_w(0)
-          .gap(1)
-          .child(div().min_w(0).truncate().text_color(t.muted).child(firstLine))
-          .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(second || " ")),
-      )
+      .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(firstLine))
       .child(div().w(14).flex_none())
       .when(hovered && Boolean(p.terminal), (el) => el.child(
         div().absolute().left(6).top(0).bottom(0).w(20).flex().items_center()
@@ -842,8 +836,8 @@ export default class Agents extends View {
     return h_flex()
       .relative()
       .id(id)
-      .mt(6)
-      .h(30)
+      .mt(4)
+      .h(28)
       .px(8)
       .flex_none()
       .gap(8)
@@ -915,7 +909,7 @@ export default class Agents extends View {
     const folded = sp.foldedMachines.has(m);
     const dragging = this.machinePressed !== undefined;
     const from = shown.indexOf(this.machinePressed), here = shown.indexOf(m);
-    return h_flex().relative().id(`machine-${m ?? "local"}`).mt(8).h(26).flex_none().px(8).gap(7).items_center().text_size(11).text_color(t.dim)
+    return h_flex().relative().id(`machine-${m ?? "local"}`).mt(4).h(26).flex_none().px(8).gap(7).items_center().text_size(11).text_color(t.dim)
       .rounded(6)
       .when(dragging && this.machinePressed === m && this.machineOver !== m, (el) => el.opacity(0.5))
       .when(dragging && this.machineOver === m && this.machinePressed !== m, (el) => el.child(
@@ -1076,6 +1070,9 @@ export default class Agents extends View {
       const paneName = ctx.multi.has(a.tab) ? paneLabel(pane, terminal, a.program) : oneLine(terminal?.labels?.[PANE_NAME]);
       const firstLine = grouped ? paneName : paneName && paneName !== tabName ? `${tabName} · ${paneName}` : tabName;
       const title = terminalTitle(pane, a);
+      const named = Boolean(tab?.name) && !grouped;
+      const lead = named || !title ? firstLine : title;
+      const other = lead === firstLine ? title : firstLine;
       const pr = jsonLabel(terminal, SESSION)?.pr;
       const hovered = this.hovered === hk;
       const forced = subs.some((s) => kidStatus(s.t, this.listed) === "blocked");
@@ -1085,11 +1082,12 @@ export default class Agents extends View {
         .mt(2)
         .px(8)
         .when(grouped, (el) => el.ml(12))
-        .h(42)
+        .h(28)
         .flex_none()
-        .rounded(8)
+        .rounded(7)
         .items_center()
-        .gap(9)
+        .gap(8)
+        .when(Boolean(other), (el) => el.tooltip(other))
         .when(a.focused, (el) => el.bg(t.selected))
         .cursor_pointer()
         .hover((s) => s.bg(t.hover))
@@ -1107,19 +1105,14 @@ export default class Agents extends View {
             cx.notify();
           })).when(!(hovered && a.address), el => el.child(pic))))
         .child(
-          v_flex()
+          h_flex()
             .flex_1()
             .min_w(0)
-            .gap(1)
-            .child(div().min_w(0).truncate().text_color(idle || snooze ? t.muted : t.foreground).child(firstLine))
-            .child(
-              h_flex()
-                .min_w(0)
-                .gap(5)
-                .items_center()
-                .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(snooze ? `${until(snooze.until, now)} · ${title}` : title))
-                .when(typeof pr?.n === "number", (el) => el.child(this.prPill(t, `pr-${hk}`, pr))),
-            ),
+            .gap(5)
+            .items_center()
+            .child(div().flex_1().min_w(0).truncate().text_color(idle || snooze ? t.muted : t.foreground)
+              .child(snooze ? `${until(snooze.until, now)} · ${lead}` : lead))
+            .when(typeof pr?.n === "number", (el) => el.child(this.prPill(t, `pr-${hk}`, pr))),
         )
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(hovered && !snooze, el => el
@@ -1213,8 +1206,8 @@ export default class Agents extends View {
       return h_flex()
         .id(g.id)
         .px(8)
-        .pt(8)
-        .h(30)
+        .pt(4)
+        .h(26)
         .flex_none()
         .gap(6)
         .items_center()
