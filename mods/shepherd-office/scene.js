@@ -14,13 +14,9 @@ function label(terminal, key) {
   try { return JSON.parse(raw); } catch { return null; }
 }
 
-export const floorSize = 24;
-
-
 export function* inventorySteps(spaces, panes, terminals, agents) {
   const desks = new Map();
   const sites = new Map();
-  const helpers = new Map();
   const active = spaces.find(s => s.active);
   if (active) {
     const site = district(active.machine ?? "This computer", active.machine ?? "This computer");
@@ -71,6 +67,9 @@ export function* inventorySteps(spaces, panes, terminals, agents) {
       state: typeof state === "string" ? state : state?.state ?? "terminal",
       activity: [report.msg, report.title, title, t.foreground?.name].find(v => typeof v === "string" && v.trim()) || "",
       progress: report.progress, thinking: session?.thinking === true, branch: pane?.branch, receipt: label(t, "shepherd.handoff"),
+      cwd: pane?.cwd ?? t.cwd ?? t.foreground?.cwd ?? "", model: session?.model,
+      program: agent?.program ?? pane?.program ?? t.program,
+      label: pane?.name || t.labels?.["shepherd.pane-name"] || t.name || tab?.name || name,
       launched: t.first_message?.sent === true, created: t.created_ms };
     desks.set(t.address, desk);
     let site = sites.get(desk.machine);
@@ -86,16 +85,11 @@ export function* inventorySteps(spaces, panes, terminals, agents) {
       room.members = [];
       site.rooms.set(roomId, room);
     }
-    if (desk.parent) {
-      const team = helpers.get(desk.parent) ?? district(desk.parent, "");
-      countDesk(team, desk);
-      helpers.set(desk.parent, team);
-    }
     countDesk(site, desk);
     countDesk(room, desk);
     room.members.push(desk);
   }
-  return { desks, sites, helpers };
+  return { desks, sites };
 }
 
 export function delivery(desk, desks) {

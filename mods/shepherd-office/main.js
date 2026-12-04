@@ -1,53 +1,25 @@
-import { View, div, image } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, closeOverlay, panes, props, run, spaces, terminals, theme, settings, machines } from "herdr";
-import { inventorySteps, delivery, floorSize } from "./scene.js";
+import { agents, closeOverlay, machines, panes, props, run, settings, spaces, terminals, theme, window } from "herdr";
+import { delivery, inventorySteps } from "./scene.js";
+import { CLASH, button, character, elapsed, signal, stuck, waiting, where } from "./overview.js";
+import { layout, mapView } from "./map.js";
 
-import { buildings, button, elapsed, mark, signal, waiting } from "./overview.js";
-
-const cell = 174, row = 113;
-const paint = { floor: "#31364a", plank: "#383e51", wall: "#263044", aisle: "#79939a", light: "#eed09b" };
-const captions = { working: "Working", idle: "Idle", done: "Done", blocked: "Needs you", error: "Error", terminal: "Terminal" };
-const rect = (x, y, w, h, color) => div().absolute().left(x).top(y).w(w).h(h).bg(color);
-const worker = () => image("mods/shepherd-office/worker.svg");
+const PW = 320, PH = 190;
 const key = e => JSON.stringify([e.from, e.to, e.at, e.title]);
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
 export default class Office extends View {
   init(_props, cx) {
     this.focus = cx.focus_handle();
     this.focus.focus();
-    this.minute = 0;
-    this.floorPage = 0;
-    this.width = 720;
-    this.seats = new Map();
-    this.seen = new Map();
+    this.size = { width: 900, height: 560 };
     this.selected = null;
+    this.seen = new Map();
     this.trips = new Map();
-  }
-
-  arrivals(desks, cx) {
-    let latest = null;
-    const next = new Map();
-    for (const desk of desks.values()) {
-      const event = delivery(desk, desks);
-      if (!event) continue;
-      const id = key(event);
-      next.set(desk.id, id);
-      if (!latest || event.at > latest.at) latest = event;
-      if (this.ready && this.seen.get(desk.id) !== id && event.at >= this.opened) {
-        const trip = { ...event, id, moving: false };
-        this.trips.set(id, trip);
-        cx.timer.after(50, cx => {
-          if (this.trips.has(id)) { trip.moving = true; cx.notify(); }
-        });
-        cx.timer.after(1850, cx => {
-          if (this.trips.delete(id)) cx.notify();
-        });
-      }
-    }
-    this.seen = next;
-    this.ready = true;
-    return latest;
+    this.opened = Date.now();
+    // Waits are shown in minutes.
+    cx.timer.every(60000, cx => { if (window()?.visible) cx.notify(); });
   }
 
   snapshot(allSpaces, cx) {
@@ -72,162 +44,103 @@ export default class Office extends View {
     return this.snapshotDesks;
   }
 
-  render(cx) {
-    const t = theme(), allSpaces = spaces(), current = allSpaces.find(s => s.active);
-    const snapshot = this.snapshot(allSpaces, cx);
-    const action = (id, label, click) => button(id, label, click, t);
-    const close = () => closeOverlay(props().overlay);
-    const root = v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground).track_focus(this.focus)
-      .on_key_down((e, cx) => { if (e.key === "escape") { cx.stop_propagation(); close(); } });
-    if (!snapshot) return root.child(div().p(16).child("Loading office…")).child(action("close", "Close", close));
-    const { desks: all, sites } = snapshot;
-    const site = sites.get(this.machine) ?? sites.get(current?.machine ?? "This computer") ?? sites.values().next().value;
-    const roomMap = site?.rooms;
-    const area = roomMap?.get(this.room) ?? roomMap?.get(current?.id) ?? roomMap?.values().next().value;
-    const openRoom = (machine, id, selected, cx) => {
-      this.machine = machine; this.room = id; this.selected = selected; this.reveal = selected;
-      this.floorPage = 0; this.opened = 0; cx.notify();
-    };
-    if (this.machine !== site?.id || this.room !== area?.id) {
-      this.machine = site?.id; this.room = area?.id; this.selected = null; this.floorPage = 0; this.opened = 0;
-    }
-    const inspect = (d,cx) => openRoom(d.machine, d.space?.id ?? "", d.id, cx);
-    const room = area?.members ?? [];
-    const header = h_flex().h(34).px(10).gap(8).items_center()
-      .child(div().flex_1().font_semibold().child("Office"))
-      .children(["blocked", "error", "working", "done", "idle", "terminal"].map(s =>
-        div().text_size(11).text_color(signal(s)).child(mark(s) + " " + captions[s])))
-      .child(action("office-close", "Close", close));
-    root.child(header);
-    root.child(buildings("machines", [...sites.values()], site?.id, (g,cx) =>
-      openRoom(g.id, g.rooms.get(current?.id)?.id ?? g.rooms.keys().next().value, null, cx), inspect, true));
-    root.child(buildings("spaces-" + site?.id, [...(roomMap?.values() ?? [])], area?.id, (g,cx) =>
-      openRoom(site.id, g.id, null, cx), inspect, false));
-    const unavailable = machines().filter(m => m.layout !== "ready");
-    if (unavailable.length) root.child(div().px(10).text_size(10).text_color(t.muted)
-      .child(unavailable.map(m => (m.name ?? "This computer") + " · " + m.layout).join("   ")));
-    if (site?.oldest && !this.minute) {
-      this.minute = 1;
-      cx.timer.after(60000, cx => { this.minute = 0; cx.notify(); });
-    }
-    if (this.reveal) {
-      this.floorPage = Math.max(0, Math.floor(room.findIndex(d => d.id === this.reveal) / floorSize));
-      this.reveal = null;
-    }
-    const lastPage = Math.max(0, Math.ceil(room.length / floorSize) - 1);
-    this.floorPage = Math.min(this.floorPage, lastPage);
-    if (!this.opened || this.lastPage !== this.floorPage) {
-      this.lastPage = this.floorPage; this.opened = Date.now(); this.ready = false;
-      this.seats.clear(); this.trips.clear();
-    }
-    const desks = new Map(room.slice(this.floorPage * floorSize, (this.floorPage + 1) * floorSize).map(d => [d.id, d]));
-    const groups = new Map();
-    for (const d of desks.values()) {
-      const id = d.tab?.id ?? "";
-      if (!groups.has(id)) groups.set(id, []);
-      groups.get(id).push(d);
-    }
-    const latest = this.arrivals(desks, cx);
-    const cols = Math.max(1, Math.floor((this.width - 22) / cell));
-    const pos = new Map(), floor = [];
-    for (let x = 0; x < this.width; x += 180)
-      floor.push(image("mods/shepherd-office/windows.svg").absolute().left(x).top(0).w(180).h(58));
-    let top = 68, col = 0;
-    for (const members of groups.values()) {
-      const tab = members[0].tab ?? { id: "", name: "No mapped tab" };
-      const slots = this.seats.get(tab.id) ?? [];
-      const ids = new Set(members.map(d => d.id));
-      for (let i = 0; i < slots.length; i++) if (!ids.has(slots[i])) slots[i] = null;
-      for (const d of members) if (!slots.includes(d.id)) {
-        const free = slots.indexOf(null);
-        slots[free < 0 ? slots.length : free] = d.id;
+  // A handoff that arrives while the map is open sends a courier from sender to recipient.
+  arrivals(desks, cx) {
+    const next = new Map();
+    for (const desk of desks.values()) {
+      const event = delivery(desk, desks);
+      if (!event) continue;
+      const id = key(event);
+      next.set(desk.id, id);
+      if (this.ready && this.seen.get(desk.id) !== id && event.at >= this.opened) {
+        const trip = { ...event, id, moving: false };
+        this.trips.set(id, trip);
+        cx.timer.after(50, cx => { if (this.trips.has(id)) { trip.moving = true; cx.notify(); } });
+        cx.timer.after(1850, cx => { if (this.trips.delete(id)) cx.notify(); });
       }
-      while (slots.length && !slots[slots.length - 1]) slots.pop();
-      this.seats.set(tab.id, slots);
-      const span = Math.min(cols, slots.length);
-      if (col && col + span > cols) { col = 0; top += 27 + row; }
-      const left = 11 + col * cell;
-      floor.push(rect(left, top, span * cell - 8, 21, paint.wall),
-        div().absolute().left(left + 6).top(top + 2).max_w(span * cell - 20).truncate()
-          .text_size(11).text_color(paint.light).child(tab.name));
-      slots.forEach((id, i) => {
-        if (id) pos.set(id, { x: left + i % cols * cell, y: top + 27 + Math.floor(i / cols) * row });
-      });
-      const rows = Math.ceil(slots.length / cols);
-      for (let i = 0; i < rows; i++) floor.push(rect(left, top + 21 + i * row + 63, span * cell - 8, 2, paint.plank));
-      top += (rows - 1) * row;
-      col += span;
     }
-    top += row + 27;
-    for (const d of desks.values()) {
-      const p = pos.get(d.parent), q = pos.get(d.id);
-      if (!p || !q) continue;
-      const a = p.x + 147, b = q.x + 5, y = p.y + 47, end = q.y + 47, lane = q.y + 2;
-      floor.push(rect(p.x + 121, y, 27, 2, paint.aisle), rect(a, Math.min(y, lane), 2, Math.abs(y - lane) + 2, paint.aisle),
-        rect(Math.min(a, b), lane, Math.abs(a - b) + 2, 2, paint.aisle),
-        rect(b, lane, 2, end - lane + 2, paint.aisle), rect(b, end, 33, 2, paint.aisle), rect(b + 31, end - 1, 4, 4, paint.light));
-    }
-    for (const d of desks.values()) {
-      const p = pos.get(d.id), state = captions[d.state] ?? d.state;
-      const color = signal(d.state);
-      const team = snapshot.helpers.get(d.id);
-      floor.push(v_flex().id("desk-" + d.id).absolute().left(p.x + 12).top(p.y + 5).w(136).h(101)
-        .items_center().rounded(5).cursor_pointer().hover(s => s.bg("#40465b"))
-        .when(waiting(d), el => el.border_1().border_color(color))
-        .when(this.selected === d.id, el => el.bg("#414c60"))
-        .accessibility_label(d.name + ", " + state).tooltip(d.activity || d.name)
-        .on_click((_e, cx) => { this.selected = d.id; cx.notify(); })
-        .child(div().relative().w(100).h(53)
-          .child(image("mods/shepherd-office/station.svg").absolute().left(0).top(2).w(100).h(54))
-          .child(worker().id("worker-" + d.id).absolute().left(19).top(10).w(25).h(29)
-            .when(d.state === "working", el => el.loop("top", { from: 9, to: 12, period: 480 })))
-          .when(Number.isFinite(d.progress), el => el.child(rect(58,23,Math.max(1,Math.min(100,d.progress)*0.22),2,"#8ff2c8")))
-          .when(Boolean(team?.oldest), el => el.child(div().id("helper-alert-" + d.id).absolute().right(0).top(0)
-            .bg("#ffce85").text_color("#332531").px(3).text_size(10).child("↳ !")
-            .tooltip("Helper needs attention · " + team.oldest.name)
-            .on_click((_e,cx) => { cx.stop_propagation(); inspect(team.oldest,cx); })))
-          .when(waiting(d), el => el.child(div().absolute().left(8).top(0).px(3).bg(color).text_color("#291f29").font_bold().child(mark(d.state))))
-          .when(d.state === "done", el => el.child(div().absolute().left(12).top(0).text_color("#b4dbaf").child("✓")))
-          .when(d.state === "idle", el => el.child(div().absolute().left(12).top(0).text_size(9).text_color("#b4c2d8").child("z"))))
-        .child(div().max_w(132).truncate().text_color("#f3e9d6").text_size(12).font_semibold().child(d.name))
-        .child(div().text_size(11).text_color(d.state === "idle" ? "#b9c5cb" : color).child(waiting(d) ? [d.kind || state, elapsed(d.since)].filter(Boolean).join(" · ") : state))
-        .child(div().max_w(132).truncate().text_size(10).text_color("#cad4db").child(d.activity)));
-    }
+    this.seen = next;
+    this.ready = true;
+  }
+
+  go(d, close) {
+    close();
+    run(d.pane ? "pane.focus" : "agent.focus", { terminal: d.id });
+  }
+
+  peek(d, close) {
+    close();
+    run("terminal.peek", { terminal: d.id });
+  }
+
+  keys(e, cx, close) {
+    const d = this.snapshotDesks?.desks.get(this.selected);
+    if (e.key === "escape") {
+      cx.stop_propagation();
+      if (d) { this.selected = null; cx.notify(); } else close();
+    } else if (d && e.key === "enter") this.go(d, close);
+    else if (d && e.key === "p") this.peek(d, close);
+  }
+
+  popover(d, c, desks, close, t) {
+    const { width: W, height: H } = this.size, color = signal(d.state), parent = desks.get(d.parent);
+    const x = clamp(c.x + c.w + PW + 8 <= W ? c.x + c.w + 6 : c.x - PW - 6, 4, W - PW - 4);
+    const y = clamp(c.y, 4, H - PH - 4);
+    const status = d.state + (Number.isFinite(d.since) ? " · " + elapsed(d.since) : "");
+    const note = (text, ink) => div().text_size(11).text_color(ink).child(text);
+    return v_flex().id("popover").absolute().left(x).top(y).w(PW).p(10).gap(5).rounded(6).bg(t.popover)
+      .border_1().border_color(color).on_click((_e, cx) => cx.stop_propagation())
+      .child(h_flex().gap(8).items_center().child(character(d, 30, Date.now()))
+        .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().child(d.label))
+        .child(div().px(4).rounded(3).bg(color).text_color("#291f29").text_size(10).font_semibold().child(status)))
+      .child(div().truncate().text_size(10).text_color(t.muted).child(where(d)))
+      .when(Boolean(d.activity), el => el.child(div().text_size(11).child(d.activity)))
+      .child(div().truncate().text_size(10).text_color(t.muted)
+        .child([d.model, d.branch, d.cwd].filter(Boolean).join("  ·  ")))
+      .when(c.clash, el => el.child(note("⚠ Another working agent shares this checkout", CLASH)))
+      .when(stuck(d, Date.now()), el => el.child(note("⏳ Working 45m+ with no state change", signal("blocked"))))
+      .child(h_flex().pt(3).gap(6)
+        .child(button("pop-go", "Go to terminal", () => this.go(d, close), t))
+        .child(button("pop-peek", "Peek", () => this.peek(d, close), t))
+        .when(Boolean(parent), el => el.child(button("pop-parent", "Parent · " + parent.label,
+          (_e, cx) => { this.selected = parent.id; cx.notify(); }, t))));
+  }
+
+  render(cx) {
+    const t = theme(), close = () => closeOverlay(props().overlay);
+    const snapshot = this.snapshot(spaces(), cx);
+    const root = v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground).track_focus(this.focus)
+      .on_key_down((e, cx) => this.keys(e, cx, close));
+    const all = snapshot ? [...snapshot.desks.values()] : [];
+    const wait = all.filter(waiting).length, working = all.filter(d => d.state === "working").length;
+    root.child(h_flex().h(34).px(10).gap(8).items_center()
+      .child(div().font_semibold().child("Office"))
+      .child(div().flex_1().text_size(11).text_color(t.muted)
+        .child(snapshot ? [all.length + " terminals", working + " working", wait && wait + " need you"].filter(Boolean).join(" · ") : ""))
+      .child(button("office-close", "Close", close, t)));
+    if (!snapshot) return root.child(div().p(16).text_color(t.muted).child("Loading office…"));
+    const { desks, sites } = snapshot;
+    this.arrivals(desks, cx);
+    const now = Date.now(), offline = machines().filter(m => m.layout !== "ready");
+    const map = layout(sites, offline, this.size.width, this.size.height);
+    const select = (d, cx) => { if (d) { this.selected = d.id; cx.notify(); } };
+    const els = mapView({ map, now, t, selected: this.selected, select });
     for (const trip of this.trips.values()) {
-      const start = pos.get(trip.from), end = pos.get(trip.to);
-      if (!start || !end) continue;
-      const at = trip.moving ? end : start;
-      floor.push(h_flex().id("delivery-" + trip.id).absolute().left(at.x + 45).top(at.y + 50)
-        .transition("left", 1150).transition("top", 1150).items_center()
-        .child(worker().w(23).h(28)).child(div().px(4).bg(paint.light).text_color(paint.wall).text_size(12).child("✉")));
+      const a = map.cells.get(trip.from), b = map.cells.get(trip.to), at = trip.moving ? b : a;
+      if (!a || !b) continue;
+      els.push(h_flex().id("delivery-" + trip.id).absolute().left(at.x + 8).top(at.y + at.h / 2 - 14)
+        .transition("left", 1150).transition("top", 1150).items_center().gap(2).tooltip(trip.title)
+        .child(character(a.desk, 28, now))
+        .child(div().px(4).rounded(2).bg("#eed09b").text_color("#263044").text_size(12).child("✉")));
     }
-    const selected = desks.get(this.selected);
-    const transfer = selected && delivery(selected, all);
-    const parent = selected && all.get(selected.parent);
-    const sender = transfer && all.get(transfer.from);
-    const detail = selected ? [captions[selected.state] ?? selected.state, selected.activity, Number.isFinite(selected.progress) && selected.progress + "%", selected.branch,
-      selected.thinking && "Thinking mode enabled"]
-      .filter(Boolean).join("   ·   ") : "";
-    return root
-      .when(lastPage > 0, el => el.child(h_flex().px(14).items_center().gap(8)
-        .child(div().flex_1().text_size(12).child(room.length + " desks · " + (this.floorPage * floorSize + 1) + "–" + Math.min(room.length, (this.floorPage + 1) * floorSize)))
-        .when(this.floorPage > 0, row => row.child(action("floor-prev", "←", (_e,cx) => { this.floorPage--; cx.notify(); })))
-        .when(this.floorPage < lastPage, row => row.child(action("floor-next", "→", (_e,cx) => { this.floorPage++; cx.notify(); })))))
-      .child(div().id("office-floor").flex_1().min_h(0).bg(paint.floor).overflow_y_scrollbar()
-        .on_size_change(({ width }, cx) => { const logical = Math.round(width / settings().zoom); if (logical > 0 && this.width !== logical) { this.width = logical; cx.notify(); } })
-        .child(div().relative().w_full().h(top).overflow_hidden().children(floor)
-          .when(!desks.size, el => el.child(div().absolute().left(16).top(72).text_color("#d5dbdd").child("No terminals in this space.")))))
-      .child(v_flex().px(14).py(8).gap(3)
-        .child(h_flex().gap(8).items_center().child(div().flex_1().truncate().font_semibold().text_size(13)
-          .child(selected?.name ?? "Select a desk"))
-          .when(Boolean(selected), el => el.child(action("office-focus", "Go to terminal", () => {
-            close(); run(selected.pane ? "pane.focus" : "agent.focus", { terminal: selected.id });
-          }))))
-        .when(Boolean(parent || sender), el => el.child(h_flex().gap(6)
-          .when(Boolean(parent), line => line.child(action("inspect-parent", "Parent · " + parent.name, (_e,cx) => inspect(parent,cx))))
-          .when(Boolean(sender), line => line.child(action("inspect-sender", "From " + sender.name + " · " + transfer.title, (_e,cx) => inspect(sender,cx))))))
-        .when(Boolean(detail), el => el.child(div().text_size(12).text_color(t.muted).child(detail)))
-        .when(Boolean(latest), el => el.child(div().text_size(12).truncate().text_color(t.muted)
-          .child(desks.get(latest.from).name + " → " + desks.get(latest.to).name + "   ·   " + latest.title))));
+    const d = desks.get(this.selected), c = map.cells.get(this.selected);
+    if (d && c) els.push(this.popover(d, c, desks, close, t));
+    return root.child(div().id("office-map").relative().flex_1().min_h(0).mx(8).mb(8).overflow_hidden()
+      .on_click((_e, cx) => { if (this.selected) { this.selected = null; cx.notify(); } })
+      .on_size_change(({ width, height }, cx) => {
+        const zoom = settings().zoom, size = { width: Math.round(width / zoom), height: Math.round(height / zoom) };
+        if (size.width > 0 && (size.width !== this.size.width || size.height !== this.size.height)) { this.size = size; cx.notify(); }
+      })
+      .children(els));
   }
 }
