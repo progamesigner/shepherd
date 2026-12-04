@@ -264,8 +264,8 @@
   ],
   "background": "chrome",
   "terminal_padding": [
-    6,
-    18
+    4,
+    8
   ],
   "terminal_menu": "shepherd-menu",
   "children": [
