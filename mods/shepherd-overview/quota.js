@@ -3,13 +3,21 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { shared } from "herdr";
-import { CLASH, INK, character, signal } from "./overview.js";
+import { CLASH, INK, NEUTRAL, character } from "./overview.js";
 
 const TINT = { claude: "#eed09b", codex: "#b5c9ee", copilot: "#c4a7f5", opencode: "#c9ced8", antigravity: "#9fd6f0" };
 const STALE_MS = 30 * 60000;
 
 export const accounts = () => shared("shepherd.quota.accounts") ?? [];
-export const ink = left => left === null ? null : left <= 10 ? CLASH : left <= 50 ? signal("blocked") : signal("working");
+// The account an agent draws on, if shepherd-quota knows it.
+export const accountOf = (list, id) => list.find(a => a.users?.includes(id)) ?? null;
+// Its window with nothing left and when that comes back, if the account is spent.
+export function spent(a, now) {
+  const w = a?.windows.filter(w => w.left === 0).sort((x, y) => (y.resets ?? 0) - (x.resets ?? 0))[0];
+  return w ? { label: w.label, resets: inTime(w.resets, now) } : null;
+}
+// Neutral while there is enough; red once under a fifth, since it is about to stop agents.
+export const ink = left => left === null ? null : left < 20 ? CLASH : NEUTRAL;
 // What an account has least of, in percent left; null when nothing is known.
 export const least = a => a.windows.reduce((m, w) => w.left === null ? m : Math.min(m ?? 101, w.left), null);
 
@@ -38,18 +46,28 @@ function windowRow(a, w, t, now) {
         .left(time * 100 + "%"))))
     .child(div().w(32).flex_none().text_right().font_semibold().text_color(ink(w.left) ?? t.muted)
       .child(w.left === null ? "–" : w.left + "%"))
-    .child(div().w(58).flex_none().whitespace_nowrap().text_right().text_color(early ? signal("blocked") : t.muted).child(w.resets ? "↻ " + inTime(w.resets, now) : ""));
+    .child(div().w(58).flex_none().whitespace_nowrap().text_right().text_color(early ? CLASH : t.muted).child(w.resets ? "↻ " + inTime(w.resets, now) : ""));
+}
+
+// One account on one line: its badge and name, then each window's percent and reset.
+export function accountLine(a, t, now) {
+  return h_flex().gap(8).items_center().text_size(11.5).flex_wrap()
+    .child(badge(a, 16)).child(div().font_semibold().child(a.name))
+    .children(a.windows.map(w => h_flex().gap(4).items_center()
+      .child(div().text_color(t.muted).child(w.label))
+      .child(div().font_semibold().text_color(ink(w.left) ?? t.muted).child(w.left === null ? "–" : w.left + "%"))
+      .when(Boolean(w.resets), el => el.child(div().text_color(t.muted).child("↻ " + inTime(w.resets, now))))));
 }
 
 // The rail. Clicking an account lights up only its agents on the left; again lets go.
-export function quotaRail(o, list, desks) {
+export function quotaRail(o, list, desks, top = null) {
   const { t, now } = o;
   const card = a => {
     const on = o.account === a.key, users = (a.users ?? []).map(id => desks.get(id)).filter(Boolean);
     const stale = now - a.at > STALE_MS;
     return v_flex().id("acct-" + a.key).p(10).gap(7).rounded(10).cursor_pointer()
-      .bg(on ? signal("done") + "14" : t.surface).border_1().border_color(on ? signal("done") + "88" : t.border)
-      .hover(s => s.border_color(signal("done") + "55"))
+      .bg(on ? t.foreground + "12" : t.surface).border_1().border_color(on ? t.foreground + "88" : "#00000000")
+      .hover(s => s.border_color(t.foreground + "40"))
       .tooltip((on ? "Click to show every agent" : "Click to show only its agents") + (stale ? "\nNumbers from " + inTime(2 * now - a.at, now) + " ago" : ""))
       .on_click((_e, cx) => { cx.stop_propagation(); o.pickAccount(on ? null : a.key, cx); })
       .child(h_flex().gap(7).items_center()
@@ -67,20 +85,36 @@ export function quotaRail(o, list, desks) {
   };
   return v_flex().id("ov-quota").w(300).flex_none().h_full().min_h(0).overflow_y_scroll().p(14).gap(10)
     .bg(t.background).border_l_1().border_color(t.border)
+    .when(Boolean(top), el => el.child(top))
     .child(h_flex().items_center().child(div().text_size(12.5).font_semibold().child("Quota"))
       .child(div().flex_1()).child(div().text_size(10.5).text_color(t.muted).child("runs out first on top")))
     .children(list.length ? list.map(card)
       : [div().text_size(11.5).line_height(1.5).text_color(t.muted).child("No quota yet. It comes from the Shepherd Quota mod's sidebar foot.")]);
 }
 
-// While the drawer covers the rail: one pill for the account lowest on quota, if under a fifth.
+// Always in the header: one pill for the account lowest on quota, if under a fifth.
 export function quotaPill(o, list, open) {
   const low = list.filter(a => (least(a) ?? 101) < 20).sort((a, b) => least(a) - least(b))[0];
   if (!low) return null;
+  const out = spent(low, o.now ?? Date.now());
   return h_flex().id("ov-quota-pill").h(28).px(9).gap(6).items_center().rounded(8).cursor_pointer()
     .bg(CLASH + "1a").border_1().border_color(CLASH + "55").text_size(11.5)
-    .tooltip(low.name + " has " + least(low) + "% left" + (open ? "; click to see quota" : ""))
-    .on_click((_e, cx) => { cx.stop_propagation(); open?.(cx); })
+    .tooltip("The account lowest on quota, of all agents'\nClick to light up the agents that use it")
+    .on_click((_e, cx) => { cx.stop_propagation(); open?.(low.key, cx); })
+    .child(div().text_color(o.t.muted).child("Quota"))
     .child(badge(low, 16)).child(div().text_color(o.t.foreground).child(low.name))
-    .child(div().font_semibold().text_color(CLASH).child(least(low) + "%"));
+    .child(div().font_semibold().text_color(CLASH).child(least(low) + "%"))
+    .when(Boolean(out?.resets), el => el.child(div().text_color(o.t.muted).child("↻ " + out.resets)));
+}
+
+// The open agent's own account, small, under its context bar: the window it has least of.
+// The open agent's own account, small, under its context bar: its name and first two windows.
+export function ownQuota(a, t, now) {
+  return h_flex().id("ov-own-quota").gap(5).items_center().text_size(10.5)
+    .tooltip((a.plan ? a.plan + "\n" : "") + a.windows.map(w => w.label + " " + (w.left ?? "–") + "% left"
+      + (w.resets ? " · resets in " + inTime(w.resets, now) : "")).join("\n"))
+    .child(div().text_color(t.muted).child(a.name))
+    .children(a.windows.slice(0, 2).map(w => h_flex().gap(3).items_center()
+      .child(div().text_color(t.muted).child(w.label))
+      .child(div().font_semibold().text_color(ink(w.left) ?? t.muted).child(w.left === null ? "–" : w.left + "%"))));
 }

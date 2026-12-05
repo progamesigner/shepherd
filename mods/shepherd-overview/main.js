@@ -5,7 +5,7 @@ import { delivery, inventorySteps } from "./scene.js";
 import { CLASH, INK, button, character, elapsed, fuel, signal, waiting } from "./overview.js";
 import { FILTERS, HANDOFF, avatar, model, overviewView } from "./cards.js";
 import { parseScreen, paragraphs } from "./screen.js";
-import { accounts, quotaPill, quotaRail } from "./quota.js";
+import { accountLine, accountOf, accounts, ownQuota, quotaPill, quotaRail, spent } from "./quota.js";
 
 const key = e => JSON.stringify([e.from, e.to, e.at, e.title]);
 const words = { blocked: "Needs you", error: "Error", working: "Working", done: "Done", idle: "Idle", terminal: "Running" };
@@ -33,6 +33,10 @@ export default class Overview extends View {
     this.seen = new Map();
     this.trips = new Map();
     this.opened = Date.now();
+    // When Overview was last on screen: what changed since then is what happened while you were away.
+    let seen = 0;
+    try { seen = Number(localStorage.getItem("overview.seen")); } catch { /* No storage: no away list. */ }
+    this.awayFrom = seen && this.opened - seen > 60000 ? seen : null;
     this.mode = "one";
     this.templates = new Map();
     this.input = TextareaState.new({ placeholder: "Type a message or a task", rows: 2 });
@@ -58,6 +62,7 @@ export default class Overview extends View {
       tick++;
       if (tick % 3 === 0) for (const x of machines()) if (x.layout === "ready") this.loadTemplates(x.name, cx);
       if (!window()?.visible) return;
+      if (tick % 2 === 0) try { localStorage.setItem("overview.seen", String(Date.now())); } catch { /* Not kept. */ }
       // Labels (activity, handoffs, context) change without redrawing the view, so look again often.
       if (tick % 2 === 0) cx.notify();
       // The open agent's screen every 3 s, its git every 10 s.
@@ -191,7 +196,7 @@ export default class Overview extends View {
 
   // Presses a numbered choice on the agent's screen, then reads it again.
   async choose(d, n, cx) {
-    this.note = { text: "Pressed " + n, ink: signal("working") };
+    this.note = { text: "Pressed " + n, ink: null };
     cx.notify();
     // A menu without numbers moves its cursor there first.
     const keys = this.screen?.id === d.id && this.screen.options.find(o => o.n === n)?.keys;
@@ -234,7 +239,7 @@ export default class Overview extends View {
     else {
       const sent = calls.filter(c => c[0] === "send").length;
       this.note = { text: this.mode === "new" ? "Started a " + this.template + " sub-agent"
-        : this.mode === "forward" ? "Forwarded to " + target.label : "Sent to " + sent + (sent > 1 ? " agents" : " agent"), ink: signal("working") };
+        : this.mode === "forward" ? "Forwarded to " + target.label : "Sent to " + sent + (sent > 1 ? " agents" : " agent"), ink: null };
       this.input.set_value("");
       // Answered one that waited on you: go on to the next, or back to the overview when none is left.
       const next = this.queue().find(x => x.id !== d.id);
@@ -274,18 +279,18 @@ export default class Overview extends View {
       .child(v_flex().gap(1).children(list.length ? list.map(x => {
         const on = this.forwardTo === x.id;
         return h_flex().id("fwd-" + x.id).h(30).px(8).gap(8).items_center().rounded(6).cursor_pointer().text_size(12)
-          .bg(on ? signal("working") + "26" : "#00000000").when(!on, el => el.hover(s => s.bg(t.hover)))
+          .bg(on ? t.foreground + "1f" : "#00000000").when(!on, el => el.hover(s => s.bg(t.hover)))
           .on_click((_e, cx) => { cx.stop_propagation(); this.forwardTo = on ? null : x.id; cx.notify(); })
           .child(character(x, 16, Date.now(), false))
-          .child(div().flex_none().max_w(180).truncate().font_semibold().text_color(on ? signal("working") : t.foreground).child(x.label))
+          .child(div().flex_none().max_w(180).truncate().font_semibold().text_color(t.foreground).child(x.label))
           .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted)
             .child([x.machine, x.space?.name].filter(Boolean).join(" › ")))
-          .when(on, el => el.child(div().text_color(signal("working")).child("✓")));
+          .when(on, el => el.child(div().text_color(t.foreground).child("✓")));
       }) : [div().px(8).text_size(11).text_color(t.muted).child("No agent matches")]))
       .child(h_flex().id("fwd-include").gap(8).items_center().cursor_pointer().text_size(11).text_color(t.muted)
         .on_click((_e, cx) => { cx.stop_propagation(); this.include = !this.include; cx.notify(); })
-        .child(div().size(14).rounded(4).border_1().border_color(this.include ? signal("working") : t.border)
-          .bg(this.include ? signal("working") : "#00000000").flex().items_center().justify_center()
+        .child(div().size(14).rounded(4).border_1().border_color(this.include ? t.foreground : t.border)
+          .bg(this.include ? t.foreground : "#00000000").flex().items_center().justify_center()
           .text_size(10).text_color(INK).child(this.include ? "✓" : ""))
         .child("Include its last screen (" + (scr?.message.length ?? 0) + " lines)"));
   }
@@ -394,24 +399,27 @@ export default class Overview extends View {
   // Its state on the left; its git, then its place in the waiting queue on the right; the edge shows the checkout.
   strip(d, q, at, t, o, mono) {
     const g = this.git?.id === d.id && this.git.repo ? this.git : null, clash = o.m.clash.has(d.id), pr = d.pr;
-    const edge = clash ? CLASH : g ? (g.changed ? signal("blocked") : signal("working")) : null;
+    const edge = clash ? CLASH : null;
     const nav = (id, text, tip, act) => div().id(id).h(22).min_w(22).px(6).rounded(6).flex().items_center().justify_center()
       .cursor_pointer().bg(t.raised).text_color(t.foreground).hover(s => s.bg(t.hover)).tooltip(tip)
       .on_click((_e, cx) => { cx.stop_propagation(); act(cx); }).child(text);
-    const prInk = pr && (pr.state === "approved" ? signal("working") : pr.state === "changes_requested" ? signal("blocked")
-      : pr.state === "draft" ? t.muted : signal("done"));
+    // A review asking for changes waits on a decision; other PR states are just facts.
+    const prInk = pr && (pr.state === "changes_requested" ? signal("blocked") : pr.state === "draft" ? t.muted : t.foreground);
+    // Out of quota and other errors are not questions: they read as such, in red.
+    const limit = this.screen?.id === d.id && this.screen.limit, failed = limit || d.state === "error";
+    const state = limit ? "Out of quota" : d.state === "error" ? "Error" : waiting(d) ? "Waiting on you" : words[d.state] ?? d.state;
     return h_flex().relative().px(16).h(34).gap(8).items_center().border_b_1().border_color(t.border).text_size(11.5).text_color(t.muted)
       .when(Boolean(edge), el => el.child(div().absolute().left(0).top(0).w(3).h(34).bg(edge)))
-      .child(div().flex_none().font_semibold().text_color(waiting(d) || d.state === "working" ? signal(d.state) : t.muted)
-        .child((waiting(d) ? "Waiting on you" : words[d.state] ?? d.state) + (Number.isFinite(d.since) ? " · " + elapsed(d.since) : "")))
+      .child(div().flex_none().font_semibold().text_color(failed ? CLASH : waiting(d) || d.state === "working" ? signal(d.state) : t.muted)
+        .child(state + (Number.isFinite(d.since) ? " · " + elapsed(d.since) : "")))
       .child(div().flex_1())
       .when(Boolean(g), el => el
         .child(div().id("ov-branch").min_w(0).truncate().font_family(mono).text_color(t.foreground)
           .tooltip([d.cwd, g.upstream ? "Tracks " + g.upstream : "Not pushed yet"].join("\n")).child("⑂ " + (g.head ?? "?")))
-        .when(g.ahead > 0, el => el.child(div().flex_none().font_family(mono).text_color(signal("done")).child("↑" + g.ahead)))
-        .when(g.behind > 0, el => el.child(div().flex_none().font_family(mono).text_color(signal("done")).child("↓" + g.behind)))
-        .when(!g.upstream, el => el.child(div().flex_none().text_color(signal("done")).child("not pushed")))
-        .child(div().flex_none().text_color(g.changed ? signal("blocked") : t.muted).child(g.changed ? g.changed + " changed" : "clean")))
+        .when(g.ahead > 0, el => el.child(div().flex_none().font_family(mono).text_color(t.foreground).child("↑" + g.ahead)))
+        .when(g.behind > 0, el => el.child(div().flex_none().font_family(mono).text_color(t.foreground).child("↓" + g.behind)))
+        .when(!g.upstream, el => el.child(div().flex_none().text_color(t.muted).child("not pushed")))
+        .child(div().flex_none().text_color(g.changed ? t.foreground : t.muted).child(g.changed ? g.changed + " changed" : "clean")))
       .when(clash, el => el.child(div().flex_none().text_color(CLASH).child("shared checkout")))
       .when(Boolean(pr?.n), el => el.child(div().id("ov-pr").flex_none().cursor_pointer().text_color(prInk)
         .tooltip((pr.kind === "mr" ? "Merge request" : "Pull request") + " #" + pr.n + (PR_STATE[pr.state] ? " · " + PR_STATE[pr.state] : ""))
@@ -428,7 +436,7 @@ export default class Overview extends View {
   templateMenu(templates, t) {
     const now = templates.find(x => x.name === this.template);
     const box = h_flex().id("tpl-box").h(30).px(9).gap(8).items_center().rounded(8).cursor_pointer().bg(t.surface)
-      .border_1().border_color(this.choosing ? signal("working") : t.border).hover(s => s.bg(t.hover))
+      .border_1().border_color(this.choosing ? t.foreground : t.border).hover(s => s.bg(t.hover))
       .child(div().flex_none().text_size(12).font_semibold().child(now?.name ?? "Template"))
       .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(now?.about ?? ""))
       .child(div().text_size(11).text_color(t.muted).child("▾"));
@@ -441,7 +449,7 @@ export default class Overview extends View {
           .child(v_flex().flex_1().min_w(0)
             .child(div().text_size(12).font_semibold().child(x.name))
             .child(div().truncate().text_size(11).text_color(t.muted).child(x.about)))
-          .child(div().w(12).text_size(12).text_color(signal("working")).child(x.name === this.template ? "✓" : "")))));
+          .child(div().w(12).text_size(12).text_color(t.foreground).child(x.name === this.template ? "✓" : "")))));
   }
 
   // The open agent beside the overview: what it said and asks, a reply box, and what to do with it.
@@ -490,18 +498,29 @@ export default class Overview extends View {
         .child(div().flex_1().min_w(0).truncate().text_color(trip ? HANDOFF : k.state === "working" ? signal("working") : t.muted)
           .child(trip ? "✉ " + trip.title : k.activity || k.state + (Number.isFinite(k.since) ? " · " + elapsed(k.since) : "")));
     }));
+    // Out of quota: when it can go on, its account's windows, and a way to hand its work on.
+    const acct = accountOf(accounts(), d.id), mine = acct, lim = scr?.limit;
+    const out = lim ? v_flex().p(12).gap(8).rounded(10).bg(CLASH + "14").border_1().border_color(CLASH + "55")
+      .child(div().text_size(13).font_semibold().text_color(CLASH).child("It ran out of quota"))
+      .child(div().text_size(12).line_height(1.5).text_color(t.foreground)
+        .child(lim.until ? "It can work again at " + lim.until + "." : lim.text))
+      .when(Boolean(acct), el => el.child(accountLine(acct, t, Date.now())))
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_1().text_size(11.5).text_color(t.muted).child("Wait for it, or hand its work to an agent on another account."))
+        .child(button("ov-out-fwd", "Forward…", (_e, cx) => { this.mode = "forward"; this.note = null; cx.notify(); }, t))) : null;
     const said = v_flex().gap(6)
       .child(label("Last message"))
       .child(v_flex().px(12).py(10).gap(8).rounded(10).bg(t.surface).border_1().border_color(t.border).text_size(12.5).line_height(1.55).text_color(t.foreground)
         .children(scr ? (scr.message.length ? paragraphs(scr.message).map(p => div().child(p)) : [div().text_color(t.muted).child("Nothing on screen")])
-          : [div().text_color(t.muted).child("Reading…")]));
+          : [0.9, 0.75, 0.55].map(w => div().h(10).my(3).w(Math.round(w * 100) + "%").rounded(4).bg(t.raised)
+            .loop("opacity", { from: 0.4, to: 1, period: 1200 }))));
     // Its choices as rows that read on their own; "Type something" is the reply box, "Chat about this" a link.
     const amber = signal("blocked"), chat = scr?.extras.find(x => x.kind === "chat"), own = scr?.extras.find(x => x.kind === "type");
     const asks = scr?.options.length ? v_flex().gap(6)
       .child(h_flex().gap(8).items_center().child(label("It asks"))
         .when(scr.tabs.length > 1, el => el.child(div().flex_1()).child(h_flex().gap(4).items_center().text_size(11)
           .children(scr.tabs.flatMap((x, i) => [...(i ? [div().text_color(t.muted).child("›")] : []),
-            div().text_color(x.done ? signal("working") : i === scr.tabs.findIndex(y => !y.done) ? amber : t.muted)
+            div().text_color(x.done ? t.foreground : i === scr.tabs.findIndex(y => !y.done) ? amber : t.muted)
               .child((x.done ? "✓ " : "") + x.name)])))))
       .child(v_flex().p(12).gap(10).rounded(10).bg(amber + "14").border_1().border_color(amber + "55")
         .child(div().text_size(13).font_semibold().line_height(1.5).text_color(amber).child(scr.question ?? "It asks"))
@@ -545,17 +564,20 @@ export default class Overview extends View {
           .child(div().truncate().text_size(11).text_color(t.muted)
             .child([[d.machine, d.space?.name].filter(Boolean).join(" › "), d.branch, parent && "parent: " + parent.label]
               .filter(Boolean).join("  ·  "))))
-        .when(left !== null || Boolean(d.model), el => el.child(v_flex().w(120).gap(5).items_end()
-          .child(div().max_w(120).truncate().text_size(11).text_color(t.muted).child([d.model, [d.fast && "⚡", d.effort].filter(Boolean).join(" ")].filter(Boolean).join(" · ")))
+        .when(left !== null || Boolean(d.model) || Boolean(mine), el => el.child(v_flex().w(160).gap(5).items_end()
+          .child(div().max_w(160).truncate().text_size(11).text_color(t.muted).child([d.model, [d.fast && "⚡", d.effort].filter(Boolean).join(" ")].filter(Boolean).join(" · ")))
           .when(left !== null, el => el.child(div().id("ov-ctx").tooltip(left + "% of its context left")
-            .child(fuel(left / 100, 108, 6, t.border))))))
+            .child(fuel(left / 100, 108, 6, t.border))))
+          .when(Boolean(mine), el => el.child(ownQuota(mine, t, Date.now())))))
         .child(button("ov-shut", "×", (_e, cx) => this.select(null, cx), t)))
       .child(this.strip(d, q, at, t, o, mono))
       .child(v_flex().id("ov-drawer").flex_1().min_h(0).overflow_y_scroll().p(16).gap(14)
+        .when(Boolean(out), el => el.child(out))
         .child(said)
         .when(Boolean(asks), el => el.child(asks))
-        .when(kids.length > 0, el => el.child(v_flex().gap(4).child(label("Sub-agents")).child(tree)))
-        .when(agent, el => el.child(composer)))
+        .when(kids.length > 0, el => el.child(v_flex().gap(4).child(label("Sub-agents")).child(tree))))
+      // The reply box stays at the bottom, however long the screen above it scrolls.
+      .when(agent, el => el.child(div().px(16).pt(12).pb(12).border_t_1().border_color(t.border).child(composer)))
       .child(h_flex().px(16).py(10).gap(6).items_center().border_t_1().border_color(t.border)
         .child(d.pane ? button("ov-go", "Go to terminal", () => this.go(d, close), t)
           : button("ov-keep", "Open in tab", () => { close(); run("terminal.keep", { terminal: d.id }); }, t))
@@ -587,7 +609,7 @@ export default class Overview extends View {
       .child(div().w(1).h(18).mx(4).bg(t.border))
       .children(m ? FILTERS.map(chip) : [])
       .child(div().flex_1())
-      .when(Boolean(drawn), el => el.child(quotaPill({ t }, quota, cx => this.select(null, cx)) ?? div()))
+      .child(quotaPill({ t }, quota, (key, cx) => { if (drawn) this.select(null, cx); this.account = key; cx.notify(); }) ?? div())
       .child(div().text_size(12).text_color(t.muted).child(m ? m.total + " terminals" : ""))
       .child(button("ov-close", "Close", close, t)));
     if (!snapshot) return root.child(div().p(16).text_color(t.muted).child("Loading…"));
@@ -597,6 +619,7 @@ export default class Overview extends View {
     const o = { m, t, W: this.width, now: Date.now(), selected: this.selected, filter: this.filter, offline,
       trips: this.trips, quietOpen: this.quietOpen, account: this.account, only,
       pickAccount: (key, cx) => { this.account = key; cx.notify(); },
+      spent: d => spent(accountOf(quota, d.id), Date.now()),
       select: (d, cx) => this.select(d, cx),
       openMenu: (target, e, cx) => this.openMenu(target, e, cx),
       menuFor: key => this.menu?.key === key
@@ -612,7 +635,41 @@ export default class Overview extends View {
         if (w > 0 && w !== this.width) { this.width = w; cx.notify(); }
       })
       .child(body))
-      .child(open ? this.drawer(open, kids, close, t, o) : quotaRail(o, quota, snapshot.desks)));
+      .child(div().id("ov-side").flex_none().h_full().min_h(0).overflow_hidden().w(open ? 460 : 300)
+        .transition("width", { duration: 180, easing: "ease-out" })
+        .child(open ? this.drawer(open, kids, close, t, o) : quotaRail(o, quota, snapshot.desks, this.awayView(snapshot.desks, o)))));
+  }
+
+  // While you were away: each agent whose state changed between Overview's last look and this one,
+  // oldest first. Click one to open it; × puts the list away.
+  awayView(desks, o) {
+    if (!this.awayFrom) return null;
+    const { t } = o, spentOf = o.spent;
+    const what = d => d.state === "working" ? ["Started working", "working"]
+      : d.state === "done" ? ["Finished", "done"]
+      : waiting(d) && spentOf(d) ? ["Ran out of quota", "error"]
+      : d.state === "blocked" ? ["Asks you", "blocked"] : d.state === "error" ? ["Hit an error", "error"] : null;
+    const events = [...desks.values()].filter(d => d.since > this.awayFrom && d.since <= this.opened && what(d))
+      .sort((a, b) => a.since - b.since);
+    if (!events.length) return null;
+    const clock = ms => new Date(ms).toTimeString().slice(0, 5);
+    return v_flex().gap(6).pb(10).border_b_1().border_color(t.border)
+      .child(h_flex().gap(6).items_center()
+        .child(div().text_size(12.5).font_semibold().child("While you were away"))
+        .child(div().text_size(10.5).text_color(t.muted).child(elapsed(this.awayFrom)))
+        .child(div().flex_1())
+        .child(div().id("away-x").px(4).rounded(4).cursor_pointer().text_size(12).text_color(t.muted).hover(s => s.bg(t.hover))
+          .tooltip("Put this list away").on_click((_e, cx) => { cx.stop_propagation(); this.awayFrom = null; cx.notify(); }).child("×")))
+      .children(events.map(d => {
+        const [text, state] = what(d);
+        return h_flex().id("away-" + d.id).gap(8).px(4).py(3).items_start().rounded(6).cursor_pointer().hover(s => s.bg(t.hover))
+          .on_click((_e, cx) => { cx.stop_propagation(); this.select(d, cx); })
+          .child(div().w(34).flex_none().text_size(10.5).font_family(settings().font_family).text_color(t.muted).child(clock(d.since)))
+          .child(div().mt(5).size(6).flex_none().rounded_full().bg(signal(state)))
+          .child(v_flex().flex_1().min_w(0)
+            .child(div().truncate().text_size(11.5).font_semibold().child(d.label))
+            .child(div().truncate().text_size(10.5).text_color(t.muted).child(text + (d.activity ? ": " + d.activity : ""))));
+      }));
   }
 
   // Its sub-agents on any depth, with how deep each sits.

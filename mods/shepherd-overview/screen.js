@@ -14,6 +14,9 @@ const NOISE = /\(ctrl\+o to expand\)|^\s*Enter to select\b|^\s*[✻✳✶✽✢�
 // Options every Claude Code question carries: answered by the reply box and a link instead.
 const EXTRA = [[/^type something\.?$/i, "type"], [/^chat about this\.?$/i, "chat"]];
 const RECOMMENDED = /\s*\(recommended\)\s*$/i;
+// An agent out of quota says so on screen (Codex ■ "You've hit your usage limit", Claude Code "usage limit reached").
+const LIMIT = /hit your (usage )?limit|usage limit reached|limit reached\b|out of (usage|credits)/i;
+const UNTIL = /(?:try again at|resets? at|reset at|resets)\s+(.+?)\.?$/i;
 
 // Looks for a choice only while the agent waits on you, so a numbered list in its reply is not one.
 export function parseScreen(text, asking = true) {
@@ -42,14 +45,26 @@ export function parseScreen(text, asking = true) {
     }
     const before = lines.slice(0, Math.max(0, q));
     const tabs = before.findLast(l => TABS.test(l));
-    return { question: lines[q]?.trim() || null, options, extras, tabs: tabs ? tabsOf(tabs) : [], message: said(before) };
+    return { limit: null, question: lines[q]?.trim() || null, options, extras, tabs: tabs ? tabsOf(tabs) : [], message: said(before) };
   }
   const menu = asking && arrowMenu(lines);
   if (menu) return menu;
   // No choice pending: drop the input box and status lines under it.
   let cut = lines.length;
   for (let i = lines.length - 1; i >= Math.max(0, lines.length - 8); i--) if (PROMPT.test(lines[i])) { cut = i; break; }
-  return { question: null, options: [], extras: [], tabs: [], message: said(lines.slice(0, cut)) };
+  // Out of quota: its notice, wrapped lines joined, and its words from before the first notice.
+  // Only after its last words: once it answers again, the notice is old.
+  const words = lines.slice(0, cut).findLastIndex(l => BULLET.test(l));
+  const hits = lines.slice(0, cut).flatMap((l, i) => i > words && i >= cut - 40 && LIMIT.test(l) ? [i] : []);
+  if (hits.length) {
+    let to = hits.at(-1);
+    while (to + 1 < cut && lines[to + 1]) to++;
+    const text = lines.slice(hits.at(-1), to + 1).map(l => l.trim()).join(" ").replace(/^[■⎿⚠✗×]\s*/, "");
+    const first = hits[0];
+    return { question: null, options: [], extras: [], tabs: [], limit: { text, until: text.match(UNTIL)?.[1] ?? null },
+      message: said(lines.slice(0, first)) };
+  }
+  return { question: null, options: [], extras: [], tabs: [], limit: null, message: said(lines.slice(0, cut)) };
 }
 
 // A menu without numbers, picked with the arrow keys: the cursor's item and its siblings at the same
@@ -72,15 +87,17 @@ function arrowMenu(lines) {
   let to = q;
   while (to + 1 < start && lines[to + 1]) to++;
   const question = lines.slice(q, to + 1).map(l => l.trim()).join(" ") || null;
-  return { question, options, extras: [], tabs: [], message: said(lines.slice(0, Math.max(0, q))) };
+  return { limit: null, question, options, extras: [], tabs: [], message: said(lines.slice(0, Math.max(0, q))) };
 }
 
-// The agent's last words: from its last bullet on, without chrome; else the screen's tail.
+// The agent's last words: from its last bullet up to your next message, without chrome;
+// else the screen's tail.
 function said(lines) {
-  const kept = lines.filter(l => !TABS.test(l) && !NOISE.test(l));
-  let from = -1;
-  for (let i = kept.length - 1; i >= 0 && from < 0; i--) if (BULLET.test(kept[i])) from = i;
-  return tail(from < 0 ? kept : kept.slice(from));
+  const kept = lines.filter(l => !TABS.test(l) && !NOISE.test(l) && !LIMIT.test(l));
+  const from = kept.findLastIndex(l => BULLET.test(l));
+  if (from < 0) return tail(kept);
+  const next = kept.findIndex((l, i) => i > from && PROMPT.test(l));
+  return tail(kept.slice(from, next < 0 ? kept.length : next));
 }
 
 function tabsOf(line) {

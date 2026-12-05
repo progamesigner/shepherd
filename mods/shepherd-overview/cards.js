@@ -56,6 +56,15 @@ export function model(snapshot, filter, order, saved = []) {
   return { machines, clash, counts, total: all.length };
 }
 
+// A machine's states as one thin bar: amber needs you, green works, blue done, the rest the track.
+function health(members, t) {
+  const total = members.length || 1;
+  const parts = [[waiting, "blocked"], [d => d.state === "working", "working"], [d => d.state === "done", "done"]]
+    .map(([test, state]) => [members.filter(test).length, state]).filter(([n]) => n);
+  return h_flex().h(3).mx(4).rounded_full().overflow_hidden().bg(t.border)
+    .children(parts.map(([n, state]) => div().h_full().w(n / total * 100 + "%").bg(signal(state))));
+}
+
 function summary(members) {
   const n = s => members.filter(d => d.state === s).length;
   const wait = members.filter(waiting).length, work = n("working"), done = n("done");
@@ -77,9 +86,12 @@ export function avatar(d, o, size, edge) {
 function row(r, o) {
   const { d, tree } = r, { t, now } = o, kids = tree.slice(1).filter(x => x.depth === 1), on = o.selected === d.id;
   const trip = o.trips.get(d.id), long = stuck(d, now);
-  const sub = trip ? "✉ " + trip.title : waiting(d) ? words[d.state] + " · " + elapsed(d.since)
+  // Stopped while its account has nothing left: the quota, not a question.
+  const spent = waiting(d) && o.spent?.(d);
+  const sub = trip ? "✉ " + trip.title : spent ? "Out of quota" + (spent.resets ? " · ↻ " + spent.resets : "")
+    : waiting(d) ? words[d.state] + " · " + elapsed(d.since)
     : (d.activity || words[d.state] || d.state) + (long ? " · no change for " + elapsed(d.since) : "");
-  const ink = trip ? HANDOFF : waiting(d) || d.state === "working" || d.state === "done" ? signal(d.state) : t.muted;
+  const ink = trip ? HANDOFF : spent ? CLASH : waiting(d) || d.state === "working" || d.state === "done" ? signal(d.state) : t.muted;
   // Sub-agents hang off a line to the right; an envelope runs along it while a handoff lands.
   const link = (k, w) => div().relative().w(w).h(2).flex_none().bg(t.border)
     .when(o.trips.get(k.id)?.from === d.id, el => el.child(div().absolute().top(-6).px(2).rounded(3).bg(HANDOFF)
@@ -109,9 +121,9 @@ function row(r, o) {
 
 function card(s, o) {
   const { t } = o, open = s.roots.some(r => r.tree.some(x => x.d.id === o.selected));
-  const edge = open ? signal("blocked") + "99" : s.clash ? CLASH + "66" : t.border;
+  const edge = open ? t.foreground + "88" : s.clash ? CLASH + "66" : "#00000000";
   const count = s.roots.reduce((n, r) => n + r.tree.length, 0), key = "space-" + s.room.id, pop = o.menuFor(key);
-  return v_flex().w_full().min_w(0).p(10).gap(2).rounded(14).bg(t.surface).border_1().border_color(edge)
+  return v_flex().w_full().min_w(0).p(8).gap(2).rounded(12).bg(t.surface).shadow_sm().border_1().border_color(edge)
     .child(h_flex().id(key).relative().gap(8).px(4).pb(4).items_center()
       .when(Boolean(s.room.id), el => el.on_mouse_down("right", (e, cx) => { cx.stop_propagation();
         o.openMenu({ key, space: { id: s.room.id, name: s.room.name }, cwd: s.roots[0]?.d.cwd, machine: s.room.id.includes("/") ? s.room.id.split("/")[0] : "This computer" }, e, cx); }))
@@ -120,12 +132,37 @@ function card(s, o) {
       .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(s.hidden ? t.muted : t.foreground).child(s.room.name))
       .when(s.clash > 0, el => el.child(div().text_size(11).font_semibold().text_color(CLASH).child("shared checkout")))
       .child(div().text_size(12).text_color(t.muted).child(String(count))))
-    .children(s.roots.map(r => row(r, o)));
+    .children(s.roots.filter(r => !resting(r, o.now)).map(r => row(r, o)))
+    .when(s.roots.some(r => resting(r, o.now)), el => el.child(rests(s.roots.filter(r => resting(r, o.now)), o)));
+}
+
+// Idle this long, alone (no sub-agents), it only needs to show it is still there.
+const REST_MS = 30 * 60000;
+const resting = (r, now) => r.tree.length === 1 && r.d.state === "idle" && Number.isFinite(r.d.since) && now - r.d.since > REST_MS;
+
+// Resting agents as one row of faint faces; each still opens on click, and its name shows on hover.
+function rests(list, o) {
+  const { t, now } = o;
+  return h_flex().flex_wrap().gap(4).px(4).pt(4).pb(2).items_center()
+    .children(list.map(({ d }) => {
+      const on = o.selected === d.id, key = "row-" + d.id, pop = o.menuFor(key);
+      return div().id("rest-" + d.id).relative().size(26).rounded_full().flex().items_center().justify_center().cursor_pointer()
+        .bg(on ? t.hover : t.raised).border_1().border_color(on ? t.foreground + "88" : "#00000000")
+        .when(Boolean(o.only && !o.only.has(d.id)), el => el.opacity(0.3))
+        .hover(s => s.bg(t.hover))
+        .tooltip(d.label + " · idle for " + elapsed(d.since))
+        .on_click((_e, cx) => { cx.stop_propagation(); o.select(on ? null : d, cx); })
+        .on_mouse_down("right", (e, cx) => { cx.stop_propagation();
+          o.openMenu({ key, d, space: d.space, machine: d.machine, cwd: d.cwd }, e, cx); })
+        .when(Boolean(pop), el => el.child(pop))
+        .child(div().opacity(0.6).child(character(d, 16, now, false)));
+    }))
+    .child(div().pl(4).text_size(11).text_color(t.muted).child(list.length + " idle"));
 }
 
 // Rough card height, so the masonry can put each card in the shorter stack.
-// Leaves the open agent out, so opening or closing one never moves a card to the other stack.
-const guess = s => 44 + 64 * s.roots.length;
+// Selection never changes it, so opening or closing an agent never moves a card to the other stack.
+const guess = (s, now) => 44 + 64 * s.roots.filter(r => !resting(r, now)).length + (s.roots.some(r => resting(r, now)) ? 34 : 0);
 
 // One machine: its name, then its space cards; a wide column stacks them in two masonry columns.
 function column(m, w, o) {
@@ -135,16 +172,17 @@ function column(m, w, o) {
   for (const s of m.spaces) {
     const i = heights.indexOf(Math.min(...heights));
     stacks[i].push(card(s, o));
-    heights[i] += guess(s) + 12;
+    heights[i] += guess(s, o.now) + 12;
   }
   const key = "machine-" + m.site.id, pop = o.menuFor(key);
-  return v_flex().flex_1().min_w(0).gap(10)
+  return v_flex().flex_1().min_w(0).gap(8)
     .child(h_flex().id(key).relative().gap(8).px(4).items_center()
       .on_mouse_down("right", (e, cx) => { cx.stop_propagation(); o.openMenu({ key, newSpace: true, machine: m.site.id, name: m.site.name }, e, cx); })
       .when(Boolean(pop), el => el.child(pop))
       .child(div().size(8).flex_none().rounded_full().bg(dot))
       .child(div().text_size(14).font_semibold().child(m.site.name))
       .child(div().flex_1().min_w(0).truncate().text_size(12).text_color(t.muted).child(summary(m.members))))
+    .child(health(m.members, t))
     .child(h_flex().gap(12).items_start().children(stacks.map(cards => v_flex().flex_1().min_w(0).gap(12).children(cards))));
 }
 
