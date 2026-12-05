@@ -24,6 +24,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, machines, spaces, exec, run, theme, shared, setShared, openOverlay, closeOverlay, props, window, home, layout, updates } from "herdr";
 
 const STORE = "shepherd.quota";
+const ACCOUNTS = "shepherd.quota.accounts"; // every account and its users, for other mods to show
 const FRESH_MS = 10 * 60000; // a label newer than this needs no fallback
 const POLL_MS = 5 * 60000; // fallback at most this often per machine and provider
 const RETRY_MS = 30 * 60000; // after a failed fallback (no login, no curl/jq)
@@ -425,6 +426,24 @@ function providerIcon(t, provider, size) {
     .child((PROVIDERS[provider]?.name ?? provider)[0]?.toUpperCase() ?? "?");
 }
 
+// Shares every account, most urgent first, with the terminals drawing on it: its own label's
+// account, else the account of its provider on its machine. Mods cannot import each other.
+function publish() {
+  const now = Date.now(), list = entries(now), byAddress = new Map(terminals().map((t) => [t.address, t]));
+  const users = new Map(list.map((e) => [e.key, []]));
+  for (const a of running()) {
+    const own = fromLabel(byAddress.get(a.address)), p = providerOf(a);
+    const key = own?.key ?? (p && list.find((e) => e.provider === p && e.machines?.includes(machineOf(a.address)))?.key);
+    users.get(key)?.push(a.address);
+  }
+  const out = list.map((e) => ({
+    key: e.key, provider: e.provider, name: PROVIDERS[e.provider]?.name ?? e.provider, plan: e.plan, who: who(e), at: e.at,
+    score: urgency(e, now)?.score ?? 101, users: users.get(e.key),
+    windows: e.windows.map((w) => ({ label: w.label, left: left(w), resets: w.resets, span: w.span })),
+  })).sort((a, b) => a.score - b.score);
+  if (JSON.stringify(out) !== JSON.stringify(shared(ACCOUNTS))) setShared(ACCOUNTS, out);
+}
+
 export default class Quota extends View {
   init(_props, cx) {
     if (props()?.all) {
@@ -445,8 +464,10 @@ export default class Quota extends View {
     this.polled = new Map(); // "machine|provider" -> when it may be asked again
     this.busy = new Set();
     this.errors = new Map(); // "machine|provider" -> why its fallback failed last
+    publish();
     cx.timer.every(60000, (cx) => {
       this.fallback(cx);
+      publish();
       cx.notify(); // ages and resets move on their own
     });
   }

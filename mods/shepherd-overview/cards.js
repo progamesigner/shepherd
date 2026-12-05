@@ -91,7 +91,7 @@ function row(r, o) {
       .child(div().size(22).rounded_full().bg(t.raised).flex().items_center().justify_center().child(character(k, 13, now, false)))))
     .when(all > Math.min(4, kids.length), el => el.child(div().pl(5).text_size(11).text_color(t.muted)
       .child("+" + (all - Math.min(4, kids.length)))));
-  return v_flex().rounded(10).when(on, el => el.bg(t.hover))
+  return v_flex().rounded(10).when(on, el => el.bg(t.hover)).when(Boolean(o.only && !o.only.has(d.id)), el => el.opacity(0.3))
     .child(h_flex().id("row-" + d.id).relative().gap(12).px(8).py(6).items_center().rounded(10).cursor_pointer()
       .when(!on, el => el.hover(s => s.bg(t.hover)))
       .tooltip(d.label + " · " + (words[d.state] ?? d.state) + (Number.isFinite(d.ctx) ? " · context " + (100 - d.ctx) + "% left" : "")

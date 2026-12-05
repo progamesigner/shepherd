@@ -4,7 +4,8 @@ import { agents, closeOverlay, exec, hc, knownAgents, machines, panes, props, ru
 import { delivery, inventorySteps } from "./scene.js";
 import { CLASH, INK, button, character, elapsed, fuel, signal, waiting } from "./overview.js";
 import { FILTERS, HANDOFF, avatar, model, overviewView } from "./cards.js";
-import { parseScreen } from "./screen.js";
+import { parseScreen, paragraphs } from "./screen.js";
+import { accounts, quotaPill, quotaRail } from "./quota.js";
 
 const key = e => JSON.stringify([e.from, e.to, e.at, e.title]);
 const words = { blocked: "Needs you", error: "Error", working: "Working", done: "Done", idle: "Idle", terminal: "Running" };
@@ -192,7 +193,9 @@ export default class Overview extends View {
   async choose(d, n, cx) {
     this.note = { text: "Pressed " + n, ink: signal("working") };
     cx.notify();
-    const r = await hc(["keys", d.id, n]).catch(() => ({ code: 1 }));
+    // A menu without numbers moves its cursor there first.
+    const keys = this.screen?.id === d.id && this.screen.options.find(o => o.n === n)?.keys;
+    const r = await hc(["keys", d.id, ...(keys ?? [n])]).catch(() => ({ code: 1 }));
     if (r.code !== 0) this.note = { text: "Could not press " + n, ink: CLASH };
     cx.timer.after(800, cx => this.read(d.id, cx));
     cx.notify();
@@ -207,11 +210,13 @@ export default class Overview extends View {
     const text = this.mode !== "forward" ? note
       : [note, this.include && said ? "Forwarded from " + d.label + " (" + d.id + "):\n" + said : ""].filter(Boolean).join("\n\n");
     if (!text || (this.mode === "forward" && !target)) return;
+    // Its question takes your own words through its "Type something" choice: pick it, then type.
+    const own = this.mode === "one" && this.screen?.id === d.id && this.screen.extras.find(x => x.kind === "type");
     const kids = this.kids ?? [], machine = machineOf(d.id);
     const calls = this.mode === "new"
       ? [["run", "--bg", ...(machine ? ["--on", machine] : []), ...(d.cwd ? ["--cwd", d.cwd] : []), "--parent", d.id.slice(d.id.indexOf("/") + 1), this.template, text]]
       : (this.mode === "all" ? kids : this.mode === "parent" ? [this.snapshotDesks.desks.get(d.parent)].filter(Boolean)
-        : this.mode === "forward" ? [target] : [d]).map(k => ["send", k.id, text]);
+        : this.mode === "forward" ? [target] : [d]).map(k => ["send", ...(own ? ["--force"] : []), k.id, text]);
     // On one core, the recipient records the handoff so Overview shows it arriving from the open agent.
     if (target && machineOf(target.id) === machineOf(d.id)) calls.push(["label", target.id, "shepherd.handoff=" + JSON.stringify(
       { from: d.id.slice(d.id.indexOf("/") + 1), title: (note.split("\n")[0] || "Forwarded from " + d.label).slice(0, 120), at: Date.now() })]);
@@ -219,6 +224,7 @@ export default class Overview extends View {
     this.note = { text: "Sending…", ink: null };
     cx.notify();
     const failed = [];
+    if (own) await hc(["keys", d.id, own.n]).catch(() => null);
     for (const args of calls) {
       const r = await hc(args).catch(e => ({ code: 1, stderr: String(e.message ?? e) }));
       if (r.code !== 0) failed.push((r.stderr || r.stdout || "failed").trim().split("\n")[0]);
@@ -246,7 +252,8 @@ export default class Overview extends View {
   keys(e, cx, close) {
     if (e.key === "escape") {
       cx.stop_propagation();
-      if (this.menu) { this.menu = null; cx.notify(); } else if (this.selected) this.select(null, cx); else close();
+      if (this.menu) { this.menu = null; cx.notify(); } else if (this.selected) this.select(null, cx);
+      else if (this.account) { this.account = null; cx.notify(); } else close();
       return;
     }
     if (this.typing) return;
@@ -254,7 +261,7 @@ export default class Overview extends View {
     if (e.key === "n") this.step(0, cx);
     else if (e.key === "j" && d) this.step(1, cx);
     else if (e.key === "k" && d) this.step(-1, cx);
-    else if (/^[1-9]$/.test(e.key) && d && this.screen?.id === d.id && this.screen.options.some(o => o.n === e.key)) this.choose(d, e.key, cx);
+    else if (/^[1-9]$/.test(e.key) && d && this.screen?.id === d.id && [...this.screen.options, ...this.screen.extras].some(o => o.n === e.key)) this.choose(d, e.key, cx);
     else return;
     cx.stop_propagation();
   }
@@ -384,7 +391,7 @@ export default class Overview extends View {
     return list;
   }
 
-  // Its state and place in the waiting queue on the left, its git on the right; the edge shows the checkout.
+  // Its state on the left; its git, then its place in the waiting queue on the right; the edge shows the checkout.
   strip(d, q, at, t, o, mono) {
     const g = this.git?.id === d.id && this.git.repo ? this.git : null, clash = o.m.clash.has(d.id), pr = d.pr;
     const edge = clash ? CLASH : g ? (g.changed ? signal("blocked") : signal("working")) : null;
@@ -397,11 +404,6 @@ export default class Overview extends View {
       .when(Boolean(edge), el => el.child(div().absolute().left(0).top(0).w(3).h(34).bg(edge)))
       .child(div().flex_none().font_semibold().text_color(waiting(d) || d.state === "working" ? signal(d.state) : t.muted)
         .child((waiting(d) ? "Waiting on you" : words[d.state] ?? d.state) + (Number.isFinite(d.since) ? " · " + elapsed(d.since) : "")))
-      .when(at >= 0 && q.length > 1, el => el.child(h_flex().flex_none().gap(4).items_center()
-        .child(nav("ov-prev", "‹", "Previous waiting (K)", cx => this.step(-1, cx)))
-        .child(div().child((at + 1) + " of " + q.length))
-        .child(nav("ov-next", "›", "Next waiting (J)", cx => this.step(1, cx)))))
-      .when(at < 0 && q.length > 0, el => el.child(nav("ov-first", "Next waiting ›", "The one that has waited longest (N)", cx => this.step(0, cx))))
       .child(div().flex_1())
       .when(Boolean(g), el => el
         .child(div().id("ov-branch").min_w(0).truncate().font_family(mono).text_color(t.foreground)
@@ -414,7 +416,12 @@ export default class Overview extends View {
       .when(Boolean(pr?.n), el => el.child(div().id("ov-pr").flex_none().cursor_pointer().text_color(prInk)
         .tooltip((pr.kind === "mr" ? "Merge request" : "Pull request") + " #" + pr.n + (PR_STATE[pr.state] ? " · " + PR_STATE[pr.state] : ""))
         .on_click((_e, cx) => { cx.stop_propagation(); openURL(pr.url); })
-        .child((pr.kind === "mr" ? "!" : "#") + pr.n + " ↗")));
+        .child((pr.kind === "mr" ? "!" : "#") + pr.n + " ↗")))
+      .when(at >= 0 && q.length > 1, el => el.child(h_flex().flex_none().ml(4).gap(4).items_center()
+        .child(nav("ov-prev", "‹", "Previous waiting (K)", cx => this.step(-1, cx)))
+        .child(div().child((at + 1) + " of " + q.length))
+        .child(nav("ov-next", "›", "Next waiting (J)", cx => this.step(1, cx)))))
+      .when(at < 0 && q.length > 0, el => el.child(nav("ov-first", "Next waiting ›", "The one that has waited longest (N)", cx => this.step(0, cx))));
   }
 
   // Which template a new sub-agent starts from: a dropdown, since a machine can have many.
@@ -484,21 +491,38 @@ export default class Overview extends View {
           .child(trip ? "✉ " + trip.title : k.activity || k.state + (Number.isFinite(k.since) ? " · " + elapsed(k.since) : "")));
     }));
     const said = v_flex().gap(6)
-      .child(label("Last on screen"))
-      .child(v_flex().p(10).gap(1).rounded(10).bg(t.surface).font_family(mono).text_size(11.5).text_color(t.foreground)
-        .children(scr ? (scr.message.length ? scr.message.map(l => div().child(l)) : [div().text_color(t.muted).child("Nothing on screen")])
+      .child(label("Last message"))
+      .child(v_flex().px(12).py(10).gap(8).rounded(10).bg(t.surface).border_1().border_color(t.border).text_size(12.5).line_height(1.55).text_color(t.foreground)
+        .children(scr ? (scr.message.length ? paragraphs(scr.message).map(p => div().child(p)) : [div().text_color(t.muted).child("Nothing on screen")])
           : [div().text_color(t.muted).child("Reading…")]));
-    const asks = scr?.options.length ? v_flex().p(12).gap(10).rounded(10).bg(signal("blocked") + "1a").border_1()
-      .border_color(signal("blocked") + "55")
-      .child(div().text_size(12.5).font_semibold().text_color(signal("blocked")).child(scr.question ?? "It asks"))
-      .child(h_flex().flex_wrap().gap(6).children(scr.options.map((op, i) => h_flex().id("opt-" + op.n).h(30).px(10).gap(6)
-        .items_center().rounded(8).cursor_pointer().text_size(12)
-        .bg(i ? t.raised : signal("blocked")).text_color(i ? t.foreground : INK).when(!i, el => el.font_semibold())
-        .on_click((_e, cx) => { cx.stop_propagation(); this.choose(d, op.n, cx); })
-        .child(div().px(4).rounded(4).bg("#00000026").text_size(10).font_family(mono).child(op.n))
-        .child(div().max_w(300).truncate().child(op.label))))) : null;
+    // Its choices as rows that read on their own; "Type something" is the reply box, "Chat about this" a link.
+    const amber = signal("blocked"), chat = scr?.extras.find(x => x.kind === "chat"), own = scr?.extras.find(x => x.kind === "type");
+    const asks = scr?.options.length ? v_flex().gap(6)
+      .child(h_flex().gap(8).items_center().child(label("It asks"))
+        .when(scr.tabs.length > 1, el => el.child(div().flex_1()).child(h_flex().gap(4).items_center().text_size(11)
+          .children(scr.tabs.flatMap((x, i) => [...(i ? [div().text_color(t.muted).child("›")] : []),
+            div().text_color(x.done ? signal("working") : i === scr.tabs.findIndex(y => !y.done) ? amber : t.muted)
+              .child((x.done ? "✓ " : "") + x.name)])))))
+      .child(v_flex().p(12).gap(10).rounded(10).bg(amber + "14").border_1().border_color(amber + "55")
+        .child(div().text_size(13).font_semibold().line_height(1.5).text_color(amber).child(scr.question ?? "It asks"))
+        .child(v_flex().gap(4).children(scr.options.map(op => h_flex().id("opt-" + op.n).px(10).py(8).gap(10).items_start()
+          .rounded(8).cursor_pointer().bg(t.raised).border_1().border_color(op.recommended ? amber + "88" : t.raised)
+          .hover(s => s.bg(t.hover))
+          .on_click((_e, cx) => { cx.stop_propagation(); this.choose(d, op.n, cx); })
+          .child(cap(op.n, t))
+          .child(v_flex().flex_1().min_w(0).gap(2)
+            .child(h_flex().gap(8).items_center()
+              .child(div().min_w(0).truncate().text_size(12.5).font_semibold().child(op.label))
+              .when(Boolean(op.recommended), el => el.child(div().flex_none().px(6).rounded_full().bg(amber).text_color(INK)
+                .text_size(10).font_semibold().child("Recommended"))))
+            .when(Boolean(op.about), el => el.child(div().text_size(11.5).line_height(1.45).text_color(t.muted).child(op.about)))))))
+        .when(Boolean(chat), el => el.child(h_flex().gap(6).items_center().text_size(11.5).text_color(t.muted)
+          .child(div().child(own ? "None fits? Write your own below, or" : "Rather talk it over?"))
+          .child(div().id("opt-chat").cursor_pointer().text_color(t.foreground).hover(s => s.underline())
+            .on_click((_e, cx) => { cx.stop_propagation(); this.choose(d, chat.n, cx); this.input.focus(); })
+            .child("chat about this")).child(cap(chat.n, t))))) : null;
     const composer = v_flex().gap(8)
-      .child(label(scr?.options.length ? "Or reply" : "Reply or delegate"))
+      .child(label(scr?.options.length ? (own ? "Or answer in your own words" : "Or reply") : "Reply or delegate"))
       .child(h_flex().p(2).gap(2).rounded(8).bg(t.raised).children(modes.map(([id, text]) => pick(id, text))))
       .when(this.mode === "new", el => el.child(this.templateMenu(templates, t)))
       .when(this.mode === "forward", el => el.child(this.picker(d, t, scr)))
@@ -510,7 +534,7 @@ export default class Overview extends View {
         .child(h_flex().id("ov-send").h(30).px(14).gap(8).rounded(8).items_center().cursor_pointer()
           .bg(t.foreground).text_color(t.background).text_size(12).font_semibold()
           .on_click((_e, cx) => { cx.stop_propagation(); this.submit(cx); })
-          .child(this.mode === "new" ? "Start sub-agent" : this.mode === "forward" ? "Forward" : next ? "Send & next" : "Send")
+          .child(this.mode === "new" ? "Start sub-agent" : this.mode === "forward" ? "Forward" : (own && this.mode === "one" ? "Answer" : "Send") + (next ? " & next" : ""))
           .child(div().opacity(0.55).child("⏎"))));
     return v_flex().w(460).flex_none().h_full().min_h(0).bg(t.background).border_l_1().border_color(t.border)
       .on_click((_e, cx) => cx.stop_propagation())
@@ -547,6 +571,9 @@ export default class Overview extends View {
     const root = v_flex().size_full().min_h(0).bg(t.popover).text_color(t.foreground).track_focus(this.focus)
       .on_key_down((e, cx) => this.keys(e, cx, close));
     const m = snapshot && model(snapshot, this.filter, order, shared("machines.order") ?? []);
+    const quota = accounts(), drawn = this.selected && snapshot?.desks.has(this.selected);
+    if (this.account && !quota.some(a => a.key === this.account)) this.account = null;
+    const only = this.account ? new Set(quota.find(a => a.key === this.account).users ?? []) : null;
     const chip = f => {
       const on = this.filter === f.id, n = m?.counts[f.id] ?? 0;
       return div().id("filter-" + f.id).h(28).px(12).rounded_full().flex().items_center().cursor_pointer()
@@ -560,6 +587,7 @@ export default class Overview extends View {
       .child(div().w(1).h(18).mx(4).bg(t.border))
       .children(m ? FILTERS.map(chip) : [])
       .child(div().flex_1())
+      .when(Boolean(drawn), el => el.child(quotaPill({ t }, quota, cx => this.select(null, cx)) ?? div()))
       .child(div().text_size(12).text_color(t.muted).child(m ? m.total + " terminals" : ""))
       .child(button("ov-close", "Close", close, t)));
     if (!snapshot) return root.child(div().p(16).text_color(t.muted).child("Loading…"));
@@ -567,7 +595,8 @@ export default class Overview extends View {
     if (this.selected && !snapshot.desks.has(this.selected)) this.selected = null;
     const offline = machines().filter(x => x.layout !== "ready");
     const o = { m, t, W: this.width, now: Date.now(), selected: this.selected, filter: this.filter, offline,
-      trips: this.trips, quietOpen: this.quietOpen,
+      trips: this.trips, quietOpen: this.quietOpen, account: this.account, only,
+      pickAccount: (key, cx) => { this.account = key; cx.notify(); },
       select: (d, cx) => this.select(d, cx),
       openMenu: (target, e, cx) => this.openMenu(target, e, cx),
       menuFor: key => this.menu?.key === key
@@ -583,7 +612,7 @@ export default class Overview extends View {
         if (w > 0 && w !== this.width) { this.width = w; cx.notify(); }
       })
       .child(body))
-      .when(Boolean(open), el => el.child(this.drawer(open, kids, close, t, o))));
+      .child(open ? this.drawer(open, kids, close, t, o) : quotaRail(o, quota, snapshot.desks)));
   }
 
   // Its sub-agents on any depth, with how deep each sits.
