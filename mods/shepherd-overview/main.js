@@ -1,10 +1,11 @@
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, TextareaState, Textarea, Popover, Popup, ScrollHandle } from "gpui-base";
-import { agents, closeOverlay, exec, hc, knownAgents, machines, panes, props, run, settings, shared, spaces, terminals, theme, window } from "herdr";
+import { agents, closeOverlay, exec, hc, knownAgents, machines, openOverlay, panes, props, run, settings, shared, spaces, terminals, theme, window } from "herdr";
 import { delivery, inventorySteps } from "./scene.js";
 import { CLASH, INK, button, character, elapsed, fuel, signal, waiting } from "./overview.js";
 import { FILTERS, HANDOFF, avatar, model, overviewView, readingOrder, rowBox } from "./cards.js";
 import { parseScreen, paragraphs } from "./screen.js";
+import { changeRows } from "./changes.js";
 import { accountLine, accountOf, accounts, ownQuota, quotaPill, quotaRail, spent } from "./quota.js";
 
 const key = e => JSON.stringify([e.from, e.to, e.at, e.title]);
@@ -50,6 +51,7 @@ export default class Overview extends View {
     this.selected = null;
     this.filter = null;
     this.quietOpen = new Set();
+    this.foldedDirs = new Set(); // folders folded in the changed files
     this.placed = new Map(); // Which masonry stack each space card went to, so it stays there.
     // Sizes the last layout reported, to find where a row is and scroll it into view.
     this.sizes = new Map();
@@ -179,6 +181,8 @@ export default class Overview extends View {
       const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"],
         { cwd: d.cwd, on: machineOf(d.id), timeout: 8000 });
       g.repo = r.code === 0;
+      // Status paths start at the repo's top, which a preview needs to find them.
+      if (g.repo) g.top = (await exec("git", ["rev-parse", "--show-toplevel"], { cwd: d.cwd, on: machineOf(d.id), timeout: 8000 })).stdout.trim();
       if (g.repo) for (const line of r.stdout.split("\n")) {
         if (line.startsWith("# branch.head ")) g.head = line.slice(14);
         else if (line.startsWith("# branch.upstream ")) g.upstream = line.slice(18);
@@ -194,6 +198,12 @@ export default class Overview extends View {
     this.git = g;
     this.gitBusy = false;
     cx.notify();
+  }
+
+  // A changed file in shepherd-preview, as a dialog so it sits above Overview; Esc closes it.
+  preview(g, f, d) {
+    openOverlay({ mod: "shepherd-preview", kind: "dialog", width: 900, height: 640,
+      props: { path: g.top + "/" + f.path, on: machineOf(d.id) } });
   }
 
   async read(id, cx) {
@@ -618,22 +628,30 @@ export default class Overview extends View {
       .child(h_flex().gap(8).items_center()
         .child(div().flex_1().text_size(11.5).text_color(t.muted).child("Wait for it, or hand its work to an agent on another account."))
         .child(button("ov-out-fwd", "Forward…", (_e, cx) => { this.mode = "forward"; this.note = null; cx.notify(); }, t))) : null;
-    // Its changed files, opened from the strip: folder dimmed, name bright, lines added and removed.
+    // Its changed files, opened from the strip, as a tree: folders with how much changed under them
+    // (click folds them), files with their lines; a file opens in a preview over Overview.
     const g = this.git?.id === d.id && this.git.repo ? this.git : null;
-    const files = this.showFiles && g?.files.length ? v_flex().gap(6)
+    const LETTER = { new: "?", added: "A", deleted: "D", renamed: "R", conflict: "U" };
+    const rows = this.showFiles && g?.files.length ? changeRows(g.files, this.foldedDirs) : [];
+    const lines = (add, del) => h_flex().flex_none().gap(6).text_color(t.muted)
+      .when(add > 0, el => el.child("+" + add)).when(del > 0, el => el.child("−" + del));
+    const files = rows.length ? v_flex().gap(6)
       .child(label("Changed files"))
       .child(v_flex().py(4).rounded(10).bg(t.surface).border_1().border_color(t.border).text_size(11.5).font_family(mono)
-        .children(g.files.slice(0, 40).map(f => {
-          const cut = f.path.lastIndexOf("/") + 1;
-          return h_flex().id("file-" + f.path).px(10).h(22).gap(8).items_center().tooltip(f.path + " · " + f.mark)
-            .child(div().w(10).flex_none().text_color(f.mark === "deleted" || f.mark === "conflict" ? CLASH : t.muted)
-              .child({ new: "?", added: "A", deleted: "D", renamed: "R", conflict: "U" }[f.mark] ?? "M"))
-            .child(h_flex().flex_1().min_w(0).overflow_hidden().whitespace_nowrap()
-              .child(div().flex_shrink(1).min_w(0).truncate().text_color(t.muted).child(f.path.slice(0, cut)))
-              .child(div().flex_none().text_color(f.mark === "deleted" ? t.muted : t.foreground).child(f.path.slice(cut))))
-            .when(Number.isFinite(f.add), el => el.child(div().flex_none().text_color(t.muted).child("+" + f.add + " −" + f.del)));
-        }))
-        .when(g.files.length > 40, el => el.child(div().px(10).h(22).text_color(t.muted).child("and " + (g.files.length - 40) + " more")))) : null;
+        .children(rows.slice(0, 200).map(f => h_flex().id("file-" + f.path).px(10).pl(10 + f.depth * 14).h(22).gap(8).items_center()
+          .cursor_pointer().hover(s => s.bg(t.hover))
+          .when(f.dir, el => el.tooltip(f.count + " changed under " + f.path).on_click((_e, cx) => { cx.stop_propagation();
+            this.foldedDirs.has(f.path) ? this.foldedDirs.delete(f.path) : this.foldedDirs.add(f.path); cx.notify(); })
+            .child(div().w(10).flex_none().text_color(t.muted).child(f.open ? "▾" : "▸"))
+            .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(f.name + "/"))
+            .child(div().flex_none().text_color(t.muted).child(String(f.count)))
+            .child(lines(f.add, f.del)))
+          .when(!f.dir, el => el.tooltip(f.path + " · " + f.mark + (f.mark === "deleted" || f.path.endsWith("/") ? "" : "\nClick to preview"))
+            .on_click((_e, cx) => { cx.stop_propagation(); if (f.mark !== "deleted" && !f.path.endsWith("/")) this.preview(g, f, d); })
+            .child(div().w(10).flex_none().text_color(f.mark === "deleted" || f.mark === "conflict" ? CLASH : t.muted).child(LETTER[f.mark] ?? "M"))
+            .child(div().flex_1().min_w(0).truncate().text_color(f.mark === "deleted" ? t.muted : t.foreground).when(f.mark === "deleted", el => el.line_through()).child(f.name))
+            .child(lines(f.add, f.del)))))
+        .when(rows.length > 200, el => el.child(div().px(10).h(22).text_color(t.muted).child("and " + (rows.length - 200) + " more rows")))) : null;
     const said = v_flex().gap(6)
       .child(label("Last message"))
       .child(v_flex().px(12).py(10).gap(8).rounded(10).bg(t.surface).border_1().border_color(t.border).text_size(12.5).line_height(1.55).text_color(t.foreground)
