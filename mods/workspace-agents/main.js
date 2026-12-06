@@ -592,8 +592,9 @@ export default class Agents extends View {
     const on = k.address === shown;
     return h_flex()
       .id(`sub-${k.address}`)
+      .relative()
       .mt(2)
-      .pl(39)
+      .pl(39 + s.lines.length * 13)
       .pr(8)
       .rounded(8)
       .h(26)
@@ -604,9 +605,14 @@ export default class Agents extends View {
       .when(on, (el) => el.bg(t.raised))
       .hover((s) => s.bg(t.hover))
       .on_click(() => this.peek(k.address))
-      .children(s.lines.map(l => div().self_start().mt(-4).w(9).h(17).mr(4).flex_none()
-        .when(Boolean(l), el => el.border_l(1.5).border_color(t.input))
-        .when(l === "└" || l === "├", el => el.border_b(1.5).rounded_bl(6))))
+      // Rails span the row and the 2px gap above it, so a level's line runs unbroken.
+      .children(s.lines.flatMap((l, j) => {
+        const x = 39 + j * 13, rail = () => div().absolute().left(x).top(-2).w(1.5).h(28).bg(t.input);
+        if (l === "│") return [rail()];
+        if (l === "├") return [rail(), div().absolute().left(x).top(12).w(9).h(1.5).bg(t.input)];
+        if (l === "└") return [div().absolute().left(x).top(-2).w(9).h(15.5).border_l(1.5).border_b(1.5).rounded_bl(6).border_color(t.input)];
+        return [];
+      }))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
       .child(this.status(t, { status: st }, compact));
