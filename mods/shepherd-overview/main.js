@@ -39,6 +39,9 @@ const place = (text, t) => div().h(20).px(7).rounded(5).flex().items_center().bg
 const machineOf = id => id.includes("/") ? id.slice(0, id.indexOf("/")) : null;
 // With --on, the remote core names its terminals without the machine prefix.
 
+// Token counts the way the agents print them: 412k, 1M.
+const kilo = n => n >= 1e6 ? +(n / 1e6).toFixed(n % 1e6 ? 1 : 0) + "M" : n >= 1000 ? Math.round(n / 1000) + "k" : String(Math.max(0, n));
+
 export default class Overview extends View {
   init(_props, cx) {
     this.focus = cx.focus_handle();
@@ -689,6 +692,9 @@ export default class Overview extends View {
             .child(div().text_size(14.5).font_semibold().line_height(1.3).child(d.label))
             .child(h_flex().gap(6).items_center().flex_wrap().text_size(11)
               .child(place(d.machine, t))
+              .child(div().id("ov-id").px(5).rounded(4).bg(t.hover).font_family(mono).text_color(t.muted).cursor_pointer()
+                .hover(s => s.text_color(t.foreground)).tooltip("Copy " + d.id + ", its address for hc")
+                .on_click((_e, cx) => { cx.stop_propagation(); cx.write_to_clipboard(d.id); }).child(d.id.split("/").pop()))
               .when(Boolean(d.space?.name), el => el.child(div().text_color(t.muted).child("›")).child(place(d.space.name, t)))
               .when(Boolean(parent), el => el.child(div().id("ov-parent").ml(4).cursor_pointer().text_color(t.muted)
                 .hover(s => s.text_color(t.foreground).underline()).tooltip("Open its parent")
@@ -697,9 +703,10 @@ export default class Overview extends View {
         .when(left !== null || Boolean(d.model) || Boolean(mine), el => el.child(h_flex().gap(16).items_center().flex_wrap().text_size(11)
           .when(Boolean(d.model), el => el.child(div().text_color(t.muted)
             .child([d.model, [d.fast && "⚡", d.effort].filter(Boolean).join(" ")].filter(Boolean).join(" · "))))
-          .when(left !== null, el => el.child(h_flex().id("ov-ctx").gap(6).items_center().tooltip(left + "% of its context left")
+          .when(left !== null, el => el.child(h_flex().id("ov-ctx").gap(6).items_center().tooltip(left + "% of its context left" + (d.tokens && d.size ? " · " + kilo(d.tokens) + " of " + kilo(d.size) + " tokens" : ""))
             .child(div().text_color(t.muted).child("Context")).child(fuel(left / 100, 64, 5, t.border))
-            .child(div().text_color(left < 20 ? CLASH : t.foreground).child(left + "% left"))))
+            .child(div().text_color(left < 20 ? CLASH : t.foreground).child(left + "% left"))
+            .when(Boolean(d.tokens && d.size), el => el.child(div().text_color(t.muted).child(kilo(d.size - d.tokens) + " free")))))
           .when(Boolean(mine), el => el.child(ownQuota(mine, t, Date.now()))))))
       .child(this.strip(d, q, at, t, o, mono))
       .child(v_flex().id("ov-drawer").flex_1().min_h(0).overflow_y_scroll().p(16).gap(14)
