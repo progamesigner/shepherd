@@ -136,6 +136,7 @@ const SPAN = { five_hour: 5 * HOUR, seven_day: 7 * 24 * HOUR, day: 24 * HOUR };
 // machine-add mod.
 const ACTIONS = {
   settings: () => run("app.settings"),
+  overview: () => run("mod.open", { name: "shepherd-overview" }),
   machines: () => run("mod.open", { name: "machine-add" }),
 };
 
@@ -826,6 +827,7 @@ export default class Quota extends View {
         .child(line))
       .child(h_flex().h(28).flex_none().items_center().gap(2).when(narrow, (el) => el.justify_center())
         .child(this.machineButton(t, narrow))
+        .child(this.footButton(t, "overview", "Overview", "overview", null, ACTIONS.overview).when(narrow, (el) => el.w(22)))
         .child(settings));
   }
 }

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Record a delivered task on its recipient, on the same herdr-core as the sender.
+set -eu
+if [[ ! ${HC_TERMINAL_ID:-} || $# != 2 || ! $1 =~ ^t[[:alnum:]]+$ || ! $2 || $1 == "$HC_TERMINAL_ID" ]]; then
+    echo 'Usage from the sending terminal: shepherd-handoff <recipient-id> <short task title>' >&2
+    exit 2
+fi
+receipt=$(jq -cn --arg from "$HC_TERMINAL_ID" --arg title "$2" '{from:$from,title:($title[:120]),at:(now*1000|floor)}')
+hc label "$1" "shepherd.handoff=$receipt" >/dev/null
