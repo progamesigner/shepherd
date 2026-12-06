@@ -1,5 +1,5 @@
-// Spaces for the merged sidebar list: each space's git (branch, ahead/behind, its
-// repo), worktrees under their checkout, machines and their reconnect, the stable
+// Spaces for the merged sidebar list: each space's git (branch, ahead/behind,
+// uncommitted changes, its repo), worktrees under their checkout, machines and their reconnect, the stable
 // avatar colors. Moved here from the "shepherd-spaces" mod (itself cloned from
 // Herdr's shipped "spaces" mod, 0.1.12, Apache License 2.0), which this list replaces.
 
@@ -18,6 +18,7 @@ const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
+const SHARED_GIT = "shepherd.spaces.git";
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -47,7 +48,7 @@ export function avatarFill(t, id) {
 
 export class SpaceState {
   constructor(cx) {
-    this.git = {}; // where() -> { name, branch, ahead, behind, repo, linked }, null: not a repo
+    this.git = {}; // where() -> { name, branch, ahead, behind, dirty, repo, linked }, null: not a repo
     this.checked = {}; // where() -> when it was last looked at
     this.unsure = new Set(); // where()s git couldn't answer for (a machine away)
     this.pending = new Set(); // where()s to look at next
@@ -194,11 +195,12 @@ export class SpaceState {
       const used = new Set(Object.values(this.git).filter(Boolean).map((g) => JSON.parse(g.repo)).filter(([on]) => !on).map(([, repo]) => repo));
       for (const repo of this.watching) if (!used.has(repo)) this.watching.delete(repo);
       this.refreshing = false;
+      this.share();
       cx.notify();
     });
   }
 
-  // One place's git: branch, ahead/behind, its repo.
+  // One place's git: branch, ahead/behind, how many paths `git status` lists, its repo.
   async check(key, cx) {
     const [on, cwd] = JSON.parse(key);
     this.checked[key] = Date.now();
@@ -217,14 +219,14 @@ export class SpaceState {
       const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on });
       const repo = common.stdout.trim();
       const name = repo.endsWith("/.git") ? base(repo.slice(0, -5)) : base(repo).replace(/\.git$/, "");
-      const info = { name, branch: null, ahead: 0, behind: 0, repo: JSON.stringify([on, repo]), linked: repo !== `${top.stdout.trim()}/.git` };
+      const info = { name, branch: null, ahead: 0, behind: 0, dirty: 0, repo: JSON.stringify([on, repo]), linked: repo !== `${top.stdout.trim()}/.git` };
       for (const line of r.stdout.split("\n")) {
         if (line.startsWith("# branch.head ")) info.branch = line.slice(14);
         else if (line.startsWith("# branch.ab ")) {
           const [a, b] = line.slice(12).split(" ");
           info.ahead = Math.abs(parseInt(a, 10)) || 0;
           info.behind = Math.abs(parseInt(b, 10)) || 0;
-        }
+        } else if (line && !line.startsWith("#")) info.dirty++;
       }
       this.git[key] = info;
       if (!on) this.watch(repo, cx);
@@ -233,6 +235,17 @@ export class SpaceState {
       this.git[key] ??= null;
       this.unsure.add(key);
     }
+  }
+
+  // Each space's git for Overview, which can't import this file; set only when it changed.
+  share() {
+    const ps = panes(), out = {};
+    for (const s of spaces()) {
+      const g = this.git[where(s, ps)];
+      if (g) out[s.id] = { branch: g.branch, ahead: g.ahead, behind: g.behind, dirty: g.dirty };
+    }
+    const text = JSON.stringify(out);
+    if (text !== JSON.stringify(shared(SHARED_GIT) ?? {})) setShared(SHARED_GIT, out);
   }
 
   watch(repo, cx) {
@@ -301,7 +314,7 @@ export class SpaceState {
   }
 }
 
-// Only what's unusual: "herdr · spike ↑2 ↓1". The repo or branch goes when the
+// Only what's unusual: "herdr · spike ↑2 ↓1 ±3". The repo or branch goes when the
 // name already says it (a worktree is named after its branch), and master/main go.
 export function gitTail(t, g, tree, name) {
   const raw = g.branch ?? "detached";
@@ -318,7 +331,8 @@ export function gitTail(t, g, tree, name) {
     .text_color(t.dim)
     .when(Boolean(at), (el) => el.child(div().min_w(0).truncate().child(at)))
     .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`↑${g.ahead}`)))
-    .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`↓${g.behind}`)));
+    .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`↓${g.behind}`)))
+    .when(g.dirty > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`±${g.dirty}`)));
 }
 
 export const chevron = (open) => svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none();

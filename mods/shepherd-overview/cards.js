@@ -1,5 +1,6 @@
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
+import { shared } from "herdr";
 import { CLASH, badge, character, collisions, elapsed, signal, stuck, waiting } from "./overview.js";
 
 const COLUMN = 400, CARD = 340, GAP = 16;
@@ -124,7 +125,7 @@ function card(s, o) {
   const { t } = o, open = s.roots.some(r => r.tree.some(x => x.d.id === o.selected));
   const edge = open ? t.foreground + "88" : s.clash ? CLASH + "66" : "#00000000";
   const count = s.roots.reduce((n, r) => n + r.tree.length, 0), key = "space-" + s.room.id, pop = o.menuFor(key);
-  const at = s.site + "|" + s.room.id;
+  const at = s.site + "|" + s.room.id, g = s.room.id ? (shared("shepherd.spaces.git") ?? {})[s.room.id] : null;
   return v_flex().id("card-" + at).w_full().min_w(0).p(8).gap(2).rounded(12).bg(t.surface).shadow_sm().border_1().border_color(edge)
     .on_size_change((z, cx) => o.measured("card-" + at, z.height, cx))
     .child(h_flex().id("head-" + at).relative().gap(8).px(4).pb(4).items_center()
@@ -134,10 +135,16 @@ function card(s, o) {
       .when(Boolean(pop), el => el.child(pop))
       .when(!s.room.id, el => el.tooltip("Running in herdr-core without a space, so Herdr's sidebar does not show them"))
       .child(div().flex_1().min_w(0).truncate().text_size(13).font_semibold().text_color(s.hidden ? t.muted : t.foreground).child(s.room.name))
+      .when(Boolean(gitNote(g)), el => el.child(div().flex_none().text_size(11.5).text_color(t.muted).child(gitNote(g))))
       .when(s.clash > 0, el => el.child(div().text_size(11).font_semibold().text_color(CLASH).child("shared checkout")))
       .child(div().text_size(12).text_color(t.muted).child(String(count))))
     .children(s.roots.filter(r => !resting(r, o.now)).map(r => row(r, o)))
     .when(s.roots.some(r => resting(r, o.now)), el => el.child(rests(s.roots.filter(r => resting(r, o.now)), o, at)));
+}
+
+// The space's checkout as the sidebar shows it: ↑ahead ↓behind ±uncommitted, nothing when even.
+function gitNote(g) {
+  return g ? [g.ahead > 0 && "↑" + g.ahead, g.behind > 0 && "↓" + g.behind, g.dirty > 0 && "±" + g.dirty].filter(Boolean).join(" ") : "";
 }
 
 // Idle this long, alone (no sub-agents), it only needs to show it is still there.
