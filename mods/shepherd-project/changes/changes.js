@@ -106,7 +106,8 @@ export default class Changes extends View {
     this.note.on("change", (_e, cx) => { this.noteText = this.note.value(); if (this.composer?.editing) this.rebuild(); cx.notify(); });
     this.noteText = "";
     this.refresh(cx);
-    cx.timer.every(10000, (cx) => this.refresh(cx));
+    // A slow repo (another machine) is read again less often: up to a minute after its last read.
+    cx.timer.every(10000, (cx) => { if (Date.now() >= (this.nextAt ?? 0)) this.refresh(cx); });
   }
 
   // Whether the focus moved to another folder since the last read (Project asks; see main.js).
@@ -141,20 +142,21 @@ export default class Changes extends View {
     // for the same id, so a repo whose git keeps failing is read once, not in a loop.
     this.tried = request?.id ?? this.tried;
     if (context !== this.context) {
-      this.context = context; this.root = null; this.files = []; this.open = null; this.comments = []; this.composer = null;
+      this.context = context; this.loaded = false; this.nextAt = 0; this.root = null; this.files = []; this.open = null; this.comments = []; this.composer = null;
       this.setLines([]); this.message = ""; this.input.set_value(""); this.error = null; this.note_ = null; this.watched = null; this.closed = false; this.limited = false;
     }
     if (!cwd) return;
     this.loading = true;
+    const started = Date.now();
     cx.spawn(async (cx) => {
       try {
         const top = await exec("git", [...READ, "rev-parse", "--show-toplevel"], { cwd, on });
         if (key() !== context) return;
         if (top.code !== 0) { this.root = null; this.files = []; this.setLines([]); this.open = null; this.error = "Not a git repository"; return; }
         const root = top.stdout.trim(), git = (args) => exec("git", [...READ, ...args], { cwd: root, on });
-        const status = await git(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]);
+        // Independent reads run together: on another machine each one takes seconds.
+        const [status, head] = await Promise.all([git(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"]), git(["rev-parse", "--verify", "HEAD"])]);
         if (status.code !== 0) throw new Error(status.stderr);
-        const head = await git(["rev-parse", "--verify", "HEAD"]);
         const hasHead = head.code === 0;
         // The scopes this repo offers, and the one in use (remembered per repo).
         const info = hasHead ? await this.scopes(git) : { branch: null, base: null, last: null, merge: null };
@@ -165,7 +167,9 @@ export default class Changes extends View {
         const ref = scope === "branch" ? info.merge : scope === "last" ? `${info.last}~1` : "HEAD";
         // Files: what differs from the scope's ref, plus untracked files and conflicts from the status.
         const stats = {}, changed = new Map();
-        const results = hasHead ? [await git(["diff", ref, "--numstat", "-z", "--no-renames"])] : [await git(["diff", "--cached", "--numstat", "-z", "--no-renames"]), await git(["diff", "--numstat", "-z", "--no-renames"])];
+        const [results, names] = await Promise.all([
+          Promise.all(hasHead ? [git(["diff", ref, "--numstat", "-z", "--no-renames"])] : [git(["diff", "--cached", "--numstat", "-z", "--no-renames"]), git(["diff", "--numstat", "-z", "--no-renames"])]),
+          hasHead ? git(["diff", ref, "--name-status", "-z", "--no-renames"]) : null]);
         for (const result of results) {
           if (result.code !== 0) throw new Error(result.stderr);
           for (const entry of result.stdout.split("\0")) {
@@ -176,7 +180,6 @@ export default class Changes extends View {
           }
         }
         if (hasHead) {
-          const names = await git(["diff", ref, "--name-status", "-z", "--no-renames"]);
           if (names.code !== 0) throw new Error(names.stderr);
           const parts = names.stdout.split("\0");
           // With diff.autoRefreshIndex off, a file whose stat changed but whose
@@ -221,7 +224,11 @@ export default class Changes extends View {
           catch { if (key() === context) this.setLines(["Cannot preview this diff (too large or unreadable)"]); }
         }
       } catch (e) { if (key() === context) this.error = String(e); }
-      finally { this.loading = false; cx.notify(); }
+      finally {
+        this.loading = false;
+        if (key() === context) { this.loaded = true; this.nextAt = Date.now() + Math.min(60000, 3 * (Date.now() - started)); }
+        cx.notify();
+      }
     });
   }
 
@@ -254,18 +261,21 @@ export default class Changes extends View {
   // when it has a parent.
   async scopes(git) {
     const out = async (args) => { const r = await git(args); return r.code === 0 ? r.stdout.trim() : null; };
-    const branch = await out(["rev-parse", "--abbrev-ref", "HEAD"]);
+    const [branch, originHead, hasMain, hasMaster, head, parent, short, subject0] = await Promise.all([
+      out(["rev-parse", "--abbrev-ref", "HEAD"]), out(["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]),
+      out(["rev-parse", "--verify", "-q", "refs/heads/main"]), out(["rev-parse", "--verify", "-q", "refs/heads/master"]),
+      out(["rev-parse", "HEAD"]), out(["rev-parse", "--verify", "-q", "HEAD~1"]), out(["rev-parse", "--short", "HEAD"]), out(["log", "-1", "--format=%s"])]);
     let base = typeof props()?.base === "string" ? props().base : null;
-    if (!base) { const h = await out(["symbolic-ref", "-q", "refs/remotes/origin/HEAD"]); if (h) base = h.replace(/^refs\/remotes\/origin\//, ""); }
-    if (!base) for (const b of ["main", "master"]) { if (await out(["rev-parse", "--verify", "-q", `refs/heads/${b}`]) !== null) { base = b; break; } }
+    if (!base && originHead) base = originHead.replace(/^refs\/remotes\/origin\//, "");
+    if (!base) base = hasMain !== null ? "main" : hasMaster !== null ? "master" : null;
     let merge = null;
     if (base && branch !== base) {
-      const baseRef = (await out(["rev-parse", "--verify", "-q", `refs/heads/${base}`])) !== null ? base : `origin/${base}`;
-      merge = await out(["merge-base", baseRef, "HEAD"]);
-      if (merge && (await out(["rev-parse", "HEAD"])) === merge) merge = null;
+      const local = base === "main" ? hasMain : base === "master" ? hasMaster : await out(["rev-parse", "--verify", "-q", `refs/heads/${base}`]);
+      merge = await out(["merge-base", local !== null ? base : `origin/${base}`, "HEAD"]);
+      if (merge && head === merge) merge = null;
     }
-    const last = (await out(["rev-parse", "--verify", "-q", "HEAD~1"])) !== null ? await out(["rev-parse", "--short", "HEAD"]) : null;
-    const subject = last ? await out(["log", "-1", "--format=%s"]) : null;
+    const last = parent !== null ? short : null;
+    const subject = last ? subject0 : null;
     return { branch, base, merge, last, subject };
   }
 
@@ -643,7 +653,7 @@ export default class Changes extends View {
             .on_click((_e, cx) => { cx.stop_propagation(); this.commentFile(f.path, cx); })
             .when(Boolean(k), (e) => e.child(String(k))).child(svg("mods/shepherd-project/changes/comment.svg").size(k ? 10 : 12)))
           .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
-      })).when(!this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder")))))
+      })).when(!this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading && !this.loaded ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder")))))
       .when(this.limited, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))
       .child(h_flex().flex_1().min_h(0).items_stretch()
         .child(div().flex_1().min_w(0).min_h(0).relative().font_family(codeFont()).text_size(this.fontSize)
