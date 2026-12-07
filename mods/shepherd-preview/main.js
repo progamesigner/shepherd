@@ -79,14 +79,13 @@ export default class Preview extends View {
     const k = kind(path);
     cx.spawn(async (cx) => {
       try {
-        if (k === "image") await this.loadImage(path, on, quiet);
+        if (k === "image") { await this.loadImage(path, on, quiet); this.error = null; }
         else {
           const text = await readTextFile(path, { on: on ?? null });
           if (text === null) { this.error = "This file is no longer there"; return; }
           if (quiet && text === this.text) return;
           this.setText(path, text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text, text.length > MAX_TEXT);
         }
-        this.error = null;
       } catch (e) {
         this.error = String(e?.message ?? e).includes("binary") ? "Binary file · no preview" : "Cannot read this file";
       } finally { cx.notify(); }
@@ -95,7 +94,8 @@ export default class Preview extends View {
 
   setText(path, text, cut) {
     this.text = text; this.cut = cut; this.size = text.length;
-    if (text.includes("\0")) { this.error = "Binary file · no preview"; return; }
+    this.error = text.includes("\0") ? "Binary file · no preview" : null;
+    if (this.error) return;
     const k = kind(path);
     if (k === "json") {
       const parsed = parseJSON(text);
