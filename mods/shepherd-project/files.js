@@ -7,15 +7,11 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
-import { spaces, panes, focused, exec, watchFolder, theme, settings, window, run, openOverlay, shared } from "herdr";
+import { spaces, panes, exec, watchFolder, theme, settings, window, run, openOverlay, shared } from "herdr";
+import { paneLocation, goneFolders } from "./where.js";
 import { parseStatus, parseNumstat, markOf, ignoredOf, folderStats, virtualTree, search } from "./git.js";
 
-function location() {
-  const space = spaces().find(s => s.active), f = focused();
-  const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
-  const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id, folder: space?.folder };
-}
+const location = paneLocation;
 const key = () => JSON.stringify(location());
 const slash = (p) => (p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 const under = (root, path) => path ? `${root.endsWith("/") || root.endsWith("\\") ? root : root + "/"}${path}` : root;
@@ -132,7 +128,7 @@ export default class Files extends View {
   }
 
   refresh(cx) {
-    const { cwd, on, folder } = location(), next = key();
+    const { cwd, on, folder, gone } = location(), next = key();
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
@@ -142,7 +138,7 @@ export default class Files extends View {
       const saved = this.saved.get(next);
       this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map();
       this.folders = new Set(saved?.folders); this.closed = new Set(saved?.closed); this.sel = saved?.sel ?? null;
-      this.pending = new Set(); this.repo = null; this.prefix = ""; this.error = null; this.limited = false; this.loading = false; this.gone = null;
+      this.pending = new Set(); this.repo = null; this.prefix = ""; this.error = null; this.limited = false; this.loading = false; this.gone = gone;
       this.known = null; this.found = null; this.menu = null;
     }
     const context = this.context;
@@ -163,7 +159,8 @@ export default class Files extends View {
         catch (e) {
           // A pane whose folder is gone (a removed worktree) shows its space's folder instead.
           if (!this.current(context) || !folder || slash(folder) === slash(root)) throw e;
-          this.gone = root; this.root = root = folder; scanning = scanOf(root);
+          // The other views follow through `goneFolders` (where.js).
+          goneFolders.add(root); this.gone = root; this.root = root = folder; scanning = scanOf(root);
           await this.loadFolder("", context);
         }
         if (!this.current(context)) return;
