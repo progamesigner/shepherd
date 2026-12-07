@@ -13,9 +13,9 @@
 // The comment box is a card floating over the top-right of the diff (a
 // strip under it when the panel is narrow), so the rows never move: a
 // list row may hold no input, so the box can't sit between the lines.
-// Keys: "reviewer.submit", "reviewer.ask" (about the whole
-// diff), "reviewer.clear" (drops the draft comments); in the send
-// dialog (dialog.js) "reviewer.send" and "reviewer.close".
+// Keys: "shepherd-project.submit", "shepherd-project.ask" (about the whole
+// diff), "shepherd-project.clear" (drops the draft comments); in the send
+// dialog (dialog.js) "shepherd-project.send" and "shepherd-project.close".
 // Another mod opens a file's diff by setting shared "reviewer.open" to
 // { id, at: Date.now(), path (absolute), on (machine or null) }: the panel
 // picks it up on its next refresh, selects the file (or notes that it has no
@@ -23,13 +23,13 @@
 // is dropped unread, so a stale one never fires when the repo gets focus later.
 // The header's scope picker chooses what is reviewed: the uncommitted
 // changes, the last commit plus them, or everything on the branch since it
-// left its base (the pull-request view); "reviewer.scope" cycles it.
+// left its base (the pull-request view); "shepherd-project.scope" cycles it.
 // Props: { palette: "one-dark-pro" | "theme" | "dark-plus" (default: one-dark-pro),
 //          font_size: px (default: the terminal's font size minus one),
 //          base: the branch reviews are against (default: origin/HEAD, else main, else master) }.
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea, Scrollbar, v_virtual_list, VirtualListScrollHandle, Popover } from "gpui-base";
-import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, nextCommand, props, shared, setShared } from "herdr";
+import { spaces, panes, focused, exec, readTextFile, watchFolder, theme, settings, props, shared, setShared } from "herdr";
 import { tokenize, languageOf } from "./highlight.js";
 import { ask } from "./ask.js";
 import { palette } from "./palette.js";
@@ -108,16 +108,18 @@ export default class Changes extends View {
     this.noteText = "";
     this.refresh(cx);
     cx.timer.every(10000, (cx) => this.refresh(cx));
-    cx.spawn(async (cx) => {
-      for (;;) {
-        const c = await nextCommand();
-        if (c === "ask") this.askAbout(null, cx);
-        else if (c === "submit") this.submit(cx);
-        else if (c === "clear") this.setComments([], cx);
-        else if (c === "scope") this.cycleScope(cx);
-        cx.notify();
-      }
-    });
+  }
+
+  // Whether the focus moved to another folder since the last read (Project asks; see main.js).
+  stale() { return key() !== this.context; }
+
+  // Commands, passed on by Project (main.js).
+  command(c, cx) {
+    if (c === "ask") this.askAbout(null, cx);
+    else if (c === "submit") this.submit(cx);
+    else if (c === "clear") this.setComments([], cx);
+    else if (c === "scope") this.cycleScope(cx);
+    cx.notify();
   }
 
   watch(root, cx) {
@@ -528,13 +530,13 @@ export default class Changes extends View {
       { scope: "branch", label: i.base ? `vs ${i.base}` : "vs base branch", detail: i.merge ? `everything on ${i.branch} since it left ${i.base}` : i.base ? `on ${i.base} itself` : "no main or master branch", ok: Boolean(i.merge) },
     ];
     const box = h_flex().id("scope-box").h(24).px(8).gap(6).items_center().rounded(6).border_1().border_color(this.choosingScope ? t.accent : t.border).bg(t.raised).cursor_pointer().hover((s) => s.bg(t.hover))
-      .tooltip("What is reviewed: the uncommitted changes, the last commit, or the whole branch").child(div().text_size(12).child(this.scopeLabel())).child(svg("mods/reviewer/chevron-down.svg").size(11).text_color(t.dim));
+      .tooltip("What is reviewed: the uncommitted changes, the last commit, or the whole branch").child(div().text_size(12).child(this.scopeLabel())).child(svg("mods/shepherd-project/changes/chevron-down.svg").size(11).text_color(t.dim));
     return Popover.new("scope").open(this.choosingScope).on_open_change((open, cx) => { this.choosingScope = open; cx.notify(); })
       .trigger(box)
       .content(v_flex().mt(4).min_w(260).p(6).gap(2).rounded(8).border_1().border_color(t.border).bg(t.popover).shadow_md().children(options.map((o) =>
         h_flex().id(`scope-${o.scope}`).px(10).py(7).gap(10).items_center().rounded(6).when(o.ok, (e) => e.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.setScope(o.scope, cx))).when(!o.ok, (e) => e.opacity(0.5))
           .child(v_flex().flex_1().min_w(0).gap(2).child(div().text_size(12).child(o.label)).child(div().text_size(11).text_color(t.dim).truncate().child(o.detail)))
-          .child(o.scope === this.scope ? svg("mods/reviewer/check.svg").size(12).text_color(t.accent) : div().w(12)))));
+          .child(o.scope === this.scope ? svg("mods/shepherd-project/changes/check.svg").size(12).text_color(t.accent) : div().w(12)))));
   }
 
   // A panel under 600px has no room for a column beside the diff.
@@ -624,8 +626,6 @@ export default class Changes extends View {
         else if (e.key === "enter" && (e.modifiers?.platform || e.modifiers?.control) && this.composer) { this.addComment(cx); cx.stop_propagation(); }
       })
       .child(h_flex().h(42).flex_none().px(14).gap(8).items_center().border_b(1).border_color(t.border)
-        .child(div().font_semibold().child("Changes"))
-        .child(div().h(24).px(8).flex().items_center().rounded(6).border_1().border_color(t.border).text_size(12).text_color(t.muted).child(`${this.files.length} files`))
         .when(Boolean(this.root) && this.hasHead, (e) => e.child(this.scopePicker(t)))
         .child(div().flex_1()).child(div().text_size(11).text_color(t.ansi2).child(`+${add}`)).child(div().text_size(11).text_color(t.ansi1).child(`−${del}`))
         .when(n > 0, (e) => e.child(link("review-discard", "Discard", (_e, cx) => this.setComments([], cx))).child(button("review-submit", `Submit review · ${n}`, true, (_e, cx) => this.submit(cx))))
@@ -642,7 +642,7 @@ export default class Changes extends View {
             .hover((s) => s.bg(k ? t.accent + "55" : t.hover).text_color(t.foreground))
             .tooltip(k ? `${k} draft comment${k > 1 ? "s" : ""} · click to comment on the whole file` : "Comment on the whole file")
             .on_click((_e, cx) => { cx.stop_propagation(); this.commentFile(f.path, cx); })
-            .when(Boolean(k), (e) => e.child(String(k))).child(svg("mods/reviewer/comment.svg").size(k ? 10 : 12)))
+            .when(Boolean(k), (e) => e.child(String(k))).child(svg("mods/shepherd-project/changes/comment.svg").size(k ? 10 : 12)))
           .when(f.add > 0, (e) => e.child(div().text_size(11).text_color(t.ansi2).child(`+${f.add}`))).when(f.del > 0, (e) => e.child(div().text_size(11).text_color(t.ansi1).child(`−${f.del}`)));
       })).when(!this.files.length, (e) => e.child(div().p(8).text_color(t.dim).child(this.error || (this.loading ? "Loading changes…" : this.root ? "No uncommitted changes" : "No folder")))))
       .when(this.limited, el => el.child(div().px(12).py(4).text_size(11).text_color(t.dim).child("Showing the first 1,000 changed files")))

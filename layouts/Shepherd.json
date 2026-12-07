@@ -432,33 +432,13 @@
                     {
                       "id": "panel-body",
                       "type": "stack",
-                      "active": "files",
+                      "active": "project",
                       "children": [
                         {
-                          "id": "files",
+                          "id": "project",
                           "type": "block",
                           "content": {
-                            "mod": "shepherd-files",
-                            "props": {
-                              "bare": true
-                            }
-                          }
-                        },
-                        {
-                          "id": "changes",
-                          "type": "block",
-                          "content": {
-                            "mod": "reviewer",
-                            "props": {
-                              "bare": true
-                            }
-                          }
-                        },
-                        {
-                          "id": "graph",
-                          "type": "block",
-                          "content": {
-                            "mod": "git-graph",
+                            "mod": "shepherd-project",
                             "props": {
                               "bare": true
                             }

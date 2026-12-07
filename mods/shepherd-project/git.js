@@ -87,13 +87,6 @@ export function virtualTree(items) {
   return out;
 }
 
-// The changed paths, in `git status` order, at most `limit`.
-export function changedItems(status, limit = 2000) {
-  const items = [...(status?.files.keys() ?? [])].map((path) => ({ path, dir: false }))
-    .concat([...(status?.untracked ?? [])].map((path) => ({ path, dir: true })));
-  return { items: items.slice(0, limit), truncated: items.length > limit };
-}
-
 // Paths whose name (else whole path) holds every word of `query`, name matches first.
 export function search(paths, query, limit = 500) {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);

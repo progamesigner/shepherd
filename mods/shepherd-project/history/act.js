@@ -26,11 +26,12 @@ export async function perform(action, values, ctx, { toast = true } = {}) {
 export function openDialog(action, ctx) {
   const spec = dialogFor(action, ctx);
   if (!spec) return false;
-  openOverlay({ mod: "git-graph", kind: "dialog", width: 420, height: dialogHeight(spec), props: { role: "dialog", action, ctx } });
+  openOverlay({ mod: "shepherd-project", kind: "dialog", width: 420, height: dialogHeight(spec), props: { role: "dialog", action, ctx } });
   return true;
 }
 
+// Project's Changes view (main.js picks this up; menus are their own overlay, so it is shared).
 export function showChanges() {
-  run("layout.select", { stack: "panel-body", child: "changes" });
+  setShared("shepherd.project.show", { view: "changes", at: Date.now() });
   run("layout.show", { id: "panel" });
 }

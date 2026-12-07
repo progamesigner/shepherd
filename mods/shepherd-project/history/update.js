@@ -48,7 +48,7 @@ export async function check() {
 }
 
 export function openUpdate() {
-  openOverlay({ mod: "git-graph", kind: "dialog", width: 460, height: 400, props: { role: "update" } });
+  openOverlay({ mod: "shepherd-project", kind: "dialog", width: 460, height: 400, props: { role: "update" } });
 }
 
 // The update window, opened with props { role: "update" }.

@@ -1,14 +1,14 @@
 // Files with git built in: the focused pane's folder as a tree (cloned from Herdr's shipped
 // `files` mod, 0.1.20), each row colored by its git status with lines added and removed,
-// folders adding up what changed under them and ignored paths dimmed. All | Changed switches
-// to just what `git status` lists. Search reads git's files (or the disk). Space or a
+// folders adding up what changed under them and ignored paths dimmed. Search reads git's files
+// (or the disk). The Project panel (main.js) shows it as its Files view. Space or a
 // double-click previews a file floating, Enter opens it in a tab (shepherd-preview);
 // right-click for paths, the system's apps, or to hand `@path` to the tab's agent.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
-import { spaces, panes, focused, exec, watchFolder, theme, settings, window, props, run, openOverlay, shared, nextCommand, checking } from "herdr";
-import { parseStatus, parseNumstat, markOf, ignoredOf, folderStats, virtualTree, changedItems, search } from "./git.js";
+import { spaces, panes, focused, exec, watchFolder, theme, settings, window, run, openOverlay, shared } from "herdr";
+import { parseStatus, parseNumstat, markOf, ignoredOf, folderStats, virtualTree, search } from "./git.js";
 
 function location() {
   const space = spaces().find(s => s.active), f = focused();
@@ -52,22 +52,24 @@ async function directory(path, on) {
 
 // The repo's status and lines changed; slow repos are asked less often (as the shipped panels do).
 async function scan(cwd, on) {
-  const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on }).catch(() => null);
+  const top = await exec("git", ["rev-parse", "--show-toplevel", "--git-common-dir"], { cwd, on }).catch(() => null);
   if (top?.code !== 0) return { top: null };
-  const root = top.stdout.trim(), started = Date.now();
+  const [root, common = ""] = top.stdout.trim().split("\n"), started = Date.now();
+  // A worktree's common dir is the main checkout's .git, an absolute path; the main checkout's is relative.
+  const main = /^([a-zA-Z]:)?[\\/]/.test(common) ? slash(common).replace(/\/\.git$/, "") : slash(root);
+  const repoName = main.split("/").pop().replace(/\.git$/, ""), worktree = main.toLowerCase() !== slash(root).toLowerCase();
   const git = (args) => exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", ...args], { cwd: root, on, timeout: 20000 });
   const st = await git(["status", "--porcelain=v1", "-z", "--branch", "--no-renames", "--untracked-files=normal", "--ignored=matching"]);
   if (st.code !== 0) throw new Error(st.stderr || "git status failed");
   const status = parseStatus(st.stdout);
   const num = status.files.size ? await git(["diff", "--numstat", "-z", "--no-renames", "HEAD"]).catch(() => null) : null;
-  return { top: root, status, lines: num?.code === 0 ? parseNumstat(num.stdout) : new Map(), took: Date.now() - started };
+  return { top: root, name: repoName, worktree, status, lines: num?.code === 0 ? parseNumstat(num.stdout) : new Map(), took: Date.now() - started };
 }
 
 export default class Files extends View {
   init(_props, cx) {
     this.saved = new Map();
     this.entries = new Map(); this.folders = new Set(); this.closed = new Set(); this.pending = new Set();
-    this.view = localStorage.getItem("view") === "changed" ? "changed" : "all";
     this.disk = false; // search the disk instead of git's files
     this.query = "";
     this.handle = cx.focus_handle();
@@ -77,8 +79,6 @@ export default class Files extends View {
     this.input.on("blur", (_e, cx) => { this.searchFocused = false; cx.notify(); });
     this.refresh(cx);
     cx.timer.every(500, cx => this.refreshIfDue(cx));
-    if (checking()) return;
-    cx.spawn(async (cx) => { for (;;) { if (await nextCommand() === "focus") this.handle.focus(); cx.notify(); } });
   }
 
   refreshIfDue(cx) {
@@ -116,18 +116,18 @@ export default class Files extends View {
 
   current(context) { return this.context === context && key() === context.key; }
 
-  // Where a row's path starts: the pane's folder in All, the repo's top in Changed and search.
+  // Where a row's path starts: the pane's folder, or the repo's top in search.
   base(view = this.shown()) { return view === "all" ? this.root : this.repo?.top ?? this.root; }
-  shown() { return this.query.trim() ? "search" : this.view === "changed" && this.repo?.top ? "changed" : "all"; }
+  shown() { return this.query.trim() ? "search" : "all"; }
   // A row's path from the repo's top, for its git status.
   fromTop(path, view = this.shown()) { return view === "all" ? join(this.prefix, path) : path; }
 
-  async loadFolder(path, context, view = "all") {
+  async loadFolder(path, context) {
     const { on } = context;
-    const entries = await directory(under(this.base(view), path), on);
+    const entries = await directory(under(this.root, path), on);
     if (!this.current(context)) return;
     const used = [...this.entries.entries()].filter(([p]) => p !== path).reduce((n, [, e]) => n + e.length, 0);
-    this.entries.set(`${view === "all" ? "" : "@"}${path}`, entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used))).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)));
+    this.entries.set(path, entries.slice(0, Math.max(0, Math.min(PER_FOLDER, TOTAL - used))).sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name)));
     if (entries.length > PER_FOLDER || used + entries.length > TOTAL) this.limited = true;
   }
 
@@ -171,7 +171,7 @@ export default class Files extends View {
         cx.notify();
         for (const path of this.folders) {
           if (!this.current(context)) return;
-          if (!path.startsWith("@")) await this.loadFolder(path, context).catch(() => this.folders.delete(path));
+          await this.loadFolder(path, context).catch(() => this.folders.delete(path));
         }
         const repo = await scanning;
         if (!this.current(context)) return;
@@ -183,9 +183,6 @@ export default class Files extends View {
           context.pollAt = Date.now() + Math.max(10000, delay);
           const c = slash(root), t = slash(repo.top);
           this.prefix = c.toLowerCase().startsWith(t.toLowerCase() + "/") ? c.slice(t.length + 1) : "";
-          this.repo = repo;
-          // Untracked folders opened in Changed come from disk too.
-          for (const path of this.folders) if (path.startsWith("@")) await this.loadFolder(path.slice(1), context, "changed").catch(() => {});
         }
         if (context.dirtyAt <= dirtyAtListing) context.dirtyAt = 0;
         this.repo = repo.top ? repo : null; this.error = null;
@@ -221,26 +218,19 @@ export default class Files extends View {
     });
   }
 
-  setView(view, cx) {
-    this.view = view; this.sel = null;
-    localStorage.setItem("view", view);
-    cx.notify();
-  }
-
-  // Folders in All open from disk; in Changed and search every folder starts open (`closed` holds
-  // those shut), except an untracked folder, which opens from disk like All's.
+  // Folders in the tree open from disk; in search every folder starts open (`closed` holds those shut).
   isOpen(row) {
-    if (row.view === "all" || row.disk) return this.folders.has(row.disk ? `@${row.path}` : row.path);
+    if (row.view === "all") return this.folders.has(row.path);
     return !this.closed.has(`${row.view}:${row.path}`);
   }
 
   toggle(row, cx) {
-    if (row.view !== "all" && !row.disk) {
+    if (row.view !== "all") {
       const k = `${row.view}:${row.path}`;
       this.closed.has(k) ? this.closed.delete(k) : this.closed.add(k);
       return cx.notify();
     }
-    const k = row.disk ? `@${row.path}` : row.path;
+    const k = row.path;
     if (this.folders.has(k)) {
       for (const folder of [...this.folders]) if (folder === k || folder.startsWith(k + "/")) {
         this.folders.delete(folder);
@@ -252,7 +242,7 @@ export default class Files extends View {
         const context = this.context;
         this.pending.add(k);
         cx.spawn(async cx => {
-          try { await this.loadFolder(row.path, context, row.disk ? "changed" : "all"); }
+          try { await this.loadFolder(row.path, context); }
           catch (e) { if (this.current(context)) this.error = String(e?.message ?? e); }
           finally { if (this.context === context) this.pending.delete(k); cx.notify(); }
         });
@@ -261,27 +251,24 @@ export default class Files extends View {
     cx.notify();
   }
 
-  // The rows on screen, depth first: [{ path, name, dir, depth, view, disk, link, broken, open }].
+  // The rows on screen, depth first: [{ path, name, dir, depth, view, link, broken, open }].
   flatten() {
     const view = this.shown(), out = [];
     let tree = null, truncated = false;
-    if (view === "changed") ({ items: tree, truncated } = changedItems(this.repo?.status));
     if (view === "search") ({ items: tree, truncated } = this.found ?? { items: [] });
     const virtual = tree ? virtualTree(tree) : null;
-    const untracked = this.repo?.status.untracked ?? new Set();
-    const walk = (prefix, depth, disk) => {
-      const list = disk || !virtual ? this.entries.get(`${disk ? "@" : ""}${prefix}`) ?? [] : virtual.get(prefix) ?? [];
+    const walk = (prefix, depth) => {
+      const list = virtual ? virtual.get(prefix) ?? [] : this.entries.get(prefix) ?? [];
       for (const e of list) {
         if (out.length >= TOTAL || depth > 40) return;
         const path = join(prefix, e.name);
-        const fromDisk = disk || (virtual && e.dir && untracked.has(path) && view === "changed");
-        const row = { path, name: e.name, dir: e.dir, depth, view, disk: fromDisk, link: e.link, broken: e.broken };
+        const row = { path, name: e.name, dir: e.dir, depth, view, link: e.link, broken: e.broken };
         row.open = e.dir && this.isOpen(row);
         out.push(row);
-        if (row.open) walk(path, depth + 1, fromDisk);
+        if (row.open) walk(path, depth + 1);
       }
     };
-    walk("", 0, false);
+    walk("", 0);
     return { rows: out, truncated };
   }
 
@@ -404,35 +391,13 @@ export default class Files extends View {
         .content(this.menuView(t, row))));
   }
 
-  header(t, bare) {
-    const repo = this.repo, s = repo?.status, all = repo?.stats.get("");
-    const changed = s ? s.files.size + s.untracked.size : 0;
-    const tab = (id, label) => h_flex().id(`files-${id}`).h(22).px(9).gap(5).items_center().rounded(6).text_size(12).cursor_pointer()
-      .when(this.view === id, el => el.bg(t.selected ?? t.hover).text_color(t.foreground).font_medium())
-      .when(this.view !== id, el => el.text_color(t.muted).hover(st => st.text_color(t.foreground)))
-      .on_click((_e, cx) => this.setView(id, cx)).child(label)
-      .when(id === "changed" && changed > 0, el => el.child(div().text_color(t.dim).child(String(changed))));
-    const total = all ? all.new + all.modified + all.deleted : 0;
-    return v_flex().flex_none()
-      .child(h_flex().h(bare ? 34 : 42).px(12).gap(8).items_center()
-        .when(!bare, el => el.border_b(1).border_color(t.border))
-        .child((bare ? div().font_medium() : div().font_semibold()).child("Files"))
-        .when(Boolean(repo), el => el.child(h_flex().p(2).gap(2).rounded(8).bg(t.surface).border_1().border_color(t.border)
-          .child(tab("all", "All")).child(tab("changed", "Changed"))))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.root?.split(/[\\/]/).pop() ?? "")))
+  // Above the tree: a note when the pane's folder is gone, and search. Project (main.js) shows the
+  // repo and branch above it.
+  header(t) {
+    const repo = this.repo;
+    return v_flex().flex_none().pt(6)
       .when(Boolean(this.gone), el => el.child(div().px(12).pb(6).text_size(11.5).text_color(t.dim).whitespace_normal()
         .child(`${this.gone} is gone; showing the space's folder.`)))
-      .when(Boolean(repo), el => el.child(v_flex().px(12).pb(8).gap(5)
-        .child(h_flex().gap(8).items_center().text_size(12)
-          .child(svg("mods/workspace-chrome/branch.svg").size(12).flex_none().text_color(t.dim))
-          .child(div().min_w(0).truncate().font_medium().child(s.branch ?? "detached"))
-          .when(s.ahead > 0, el => el.child(div().flex_none().text_color(t.ansi2).child(`↑${s.ahead}`)))
-          .when(s.behind > 0, el => el.child(div().flex_none().text_color(t.ansi1).child(`↓${s.behind}`)))
-          .child(div().flex_1())
-          .when(Boolean(all?.add), el => el.child(div().flex_none().text_color(t.ansi2).child(`+${all.add}`)))
-          .when(Boolean(all?.del), el => el.child(div().flex_none().text_color(t.ansi1).child(`−${all.del}`))))
-        .when(total > 0, el => el.child(h_flex().h(4).gap(2).children([[all.modified, t.ansi3], [all.new, t.ansi2], [all.deleted, t.ansi1]]
-          .filter(([n]) => n).map(([n, color]) => div().h_full().rounded(2).bg(color).w(`${(n * 100) / total}%`)))))))
       .child(h_flex().mx(10).mb(6).h(30).px(8).gap(6).items_center().rounded(8).border_1()
         .border_color(this.searchFocused ? t.accent : t.border).bg(t.background)
         .child(div().text_size(12).text_color(t.dim).child("⌕"))
@@ -449,20 +414,19 @@ export default class Files extends View {
   render(cx) {
     if (key() !== this.context?.key) this.refresh(cx);
     else this.refreshIfDue(cx);
-    const t = theme(), bare = props()?.bare === true, view = this.shown();
+    const t = theme(), view = this.shown();
     const { rows, truncated } = this.flatten();
     const empty = this.error || (this.loading && !rows.length ? "Loading files…"
       : view === "search" ? (this.found ? "No files match" : "Searching…")
-      : view === "changed" ? "Nothing changed" : this.root ? "No files" : "No folder");
+      : this.root ? "No files" : "No folder");
     return v_flex().id("files").size_full().min_h(0).overflow_hidden().text_color(t.foreground).text_size(13)
       .track_focus(this.handle).on_key_down((e, cx) => this.keys(e, cx))
-      .when(!bare, el => el.rounded(10).bg(t.background).border_1().border_color(t.border))
-      .child(this.header(t, bare))
+      .child(this.header(t))
       .child(v_flex().id("files-tree").flex_1().min_h(0).overflow_y_scrollbar().px(6).pb(6)
         .children(rows.map(r => this.rowView(r, t)))
         .when(!rows.length || Boolean(this.error), el => el.child(div().p(8).text_size(12).text_color(this.error ? t.ansi1 : t.dim).child(empty)))
         .when(truncated, el => el.child(div().p(8).text_size(11).text_color(t.dim)
-          .child(view === "search" ? `Showing the first ${FOUND} matches` : "Showing the first 2,000 changed paths")))
+          .child(`Showing the first ${FOUND} matches`)))
         .when(this.limited && view === "all", el => el.child(div().p(8).text_size(11).text_color(t.dim).child("File list limited to 500 entries per folder and 5,000 total"))));
   }
 }

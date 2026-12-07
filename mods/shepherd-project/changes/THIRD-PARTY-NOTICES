@@ -8,15 +8,15 @@ licensed under the MIT License (see LICENSE).
 1. Herdr "changes" mod (Apache License 2.0)
 -------------------------------------------
 
-mods/reviewer was cloned from the "changes" mod (version 0.1.8) that ships
+mods/shepherd-project/changes was cloned from the "changes" mod (version 0.1.8) that ships
 with the Herdr desktop app (https://herdr.dev). Herdr is licensed under the
 Apache License, Version 2.0, reproduced in full at the end of this file.
 
-  - mods/reviewer/main.js and mods/reviewer/mod.json are modified versions of
-    the originals. The changes add syntax-colored diffs, review scopes,
+  - mods/shepherd-project/changes/changes.js is a modified version of
+    the original. The changes add syntax-colored diffs, review scopes,
     inline comments and review submission.
-  - mods/reviewer/changes.svg, mods/reviewer/jsconfig.json and
-    mods/reviewer/gpui-kit.d.ts are unmodified copies.
+  - mods/shepherd-project/changes/changes.svg, mods/shepherd-project/changes/jsconfig.json and
+    mods/shepherd-project/changes/gpui-kit.d.ts are unmodified copies.
 
 Those portions remain under the Apache License 2.0. The modifications to
 them are also available under the MIT License.
@@ -25,7 +25,7 @@ them are also available under the MIT License.
 2. Lucide icons (ISC License, with MIT-licensed Feather-derived icons)
 ---------------------------------------------------------------------
 
-The SVG icons in mods/reviewer (changes.svg, check.svg, chevron-down.svg,
+The SVG icons in mods/shepherd-project/changes (changes.svg, check.svg, chevron-down.svg,
 comment.svg, copy.svg) are from Lucide (https://lucide.dev), as shipped with
 Herdr.
 

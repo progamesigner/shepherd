@@ -1,5 +1,5 @@
 // Shepherd's tab bar: Herdr 0.1.19's sheet-tabs (the active tab joins the sheet and takes the
-// program's background) with Graph, the Chat toggle, a drag marker and shepherd-menu.
+// program's background) with the Project panel toggle, the Chat toggle, a drag marker and shepherd-menu.
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, Scrollbar, ScrollHandle } from "gpui-base";
 import { spaces, panes, checking, run, openOverlay, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
@@ -53,7 +53,9 @@ function shownPanel(panel, body) {
 function savedPanels() {
   try {
     const panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
-    if (panels && typeof panels === "object" && !Array.isArray(panels)) return panels;
+    // Files, Changes and Graph, saved before they joined, all mean the Project panel now.
+    if (panels && typeof panels === "object" && !Array.isArray(panels))
+      return Object.fromEntries(Object.entries(panels).map(([k, v]) => [k, typeof v === "string" ? "project" : v]));
   } catch {}
   return {};
 }
@@ -242,8 +244,8 @@ export default class Tabs extends View {
       this.selectedIndex = active;
       if (active >= 0) this.scroll.scroll_to_item(active);
     }
-    // Shepherd: Graph (the git-graph mod) joins the panels.
-    const enabled = [...(shared("workspace.panels") ?? ["files", "changes"]), "graph"];
+    // Shepherd: one panel, Project (Files, Changes and History).
+    const enabled = ["project"];
     this.syncChat(root);
     const chatTarget = this.chatTarget();
     const windows = w?.platform === "windows";
@@ -257,8 +259,8 @@ export default class Tabs extends View {
     const tabRoom = rowWidth - left - right - restore - captionWidth - 28;
     // Keep room for the active tab before giving any of it to the panels.
     const chatWidth = chatTarget ? 74 : 0;
-    const panelWidths = (enabled.includes("files") ? 64 : 0) + (enabled.includes("changes") ? 86 : 0) + 70 + chatWidth;
-    const iconWidths = (enabled.filter(panel => panel === "files" || panel === "changes").length + 1) * 32 + (chatTarget ? 39 : 0);
+    const panelWidths = 78 + chatWidth;
+    const iconWidths = 32 + (chatTarget ? 39 : 0);
     const panelLabels = tabRoom >= 110 + panelWidths;
     const panelIcons = panelLabels || tabRoom >= 110 + iconWidths;
     const tabWidth = tabRoom - (panelLabels ? panelWidths : panelIcons ? iconWidths : 0);
@@ -354,9 +356,7 @@ export default class Tabs extends View {
       .child(div().flex_1())
       .child(h_flex().h(TAB_HEIGHT).self_end().flex_none().items_center()
         .child(div().mr(4).child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 }))))
-        .when(panelIcons && enabled.includes("files"), el => el.child(panelButton("files", "Files", "mods/files/file.svg")))
-        .when(panelIcons && enabled.includes("changes"), el => el.child(panelButton("changes", "Changes", "mods/changes/changes.svg")))
-        .when(panelIcons, el => el.child(panelButton("graph", "Graph", "mods/git-graph/icons/graph.svg")))
+        .when(panelIcons, el => el.child(panelButton("project", "Project", "mods/shepherd-project/history/icons/folder.svg")))
         .when(panelIcons && Boolean(chatTarget), el => el.child(div().w(1).h(16).mx(5).flex_none().bg(t.border)).child(this.chatButton(t, chatTarget, !panelLabels)))
         .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 16).gap(compact ? 4 : 8).flex_none()
           .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, captionSize))
