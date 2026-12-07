@@ -1,5 +1,6 @@
 // A read-only preview of one file: Markdown rendered, JSON as a tree, CSV and TSV as a table,
-// pictures, everything else as syntax-colored code. It reloads when the file changes.
+// pictures, PDF pages (macOS), everything else as syntax-colored code. It reloads when the file
+// changes. A file on another machine can be downloaded here or opened with this machine's app.
 //   Floating: openOverlay({ mod: "shepherd-preview", kind: "window", key: "shepherd-preview", props: { path, on } })
 //   In a tab: run("tab.new", { mod: "shepherd-preview", name, props: { path, on, tab: true } })
 // `path` is absolute on machine `on` (null: here). A floating copy shares what it shows as
@@ -8,31 +9,32 @@
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Popover, TextView } from "gpui-base";
-import { readTextFile, watchFolder, exec, run, theme, settings, props, window, closeOverlay, setShared, appHome, home, checking } from "herdr";
-import { Buffer } from "buffer";
-import { createHash } from "crypto";
+import { readTextFile, watchFolder, exec, run, theme, settings, props, window, closeOverlay, setShared, appHome, checking } from "herdr";
 import * as fs from "fs/promises";
-import { kind, ext, LANG, parseTable, parseJSON, jsonRows, jsonPaths, bytes } from "./parse.js";
+import { kind, ext, LANG, CONVERT, parseTable, parseJSON, jsonRows, jsonPaths, bytes } from "./parse.js";
+import { base, dirOf, tilde, systemOpen, fail, bytesOf, cached, download, openHere } from "./copy.js";
 
 const MAX_TEXT = 2 * 1024 * 1024;
 const MAX_IMAGE = 20 * 1024 * 1024;
+const MAX_PDF = 50 * 1024 * 1024;
+const PDF_PAGES = 50, PAGE_W = 820;
+// PDFKit through JXA renders pages to PNG (no install needed); prints each page's size in points.
+const PDF_JXA = `ObjC.import("Quartz"); ObjC.import("AppKit");
+function run([src, out, max, width]) {
+  const doc = $.PDFDocument.alloc.initWithURL($.NSURL.fileURLWithPath(src));
+  if (!doc || doc.isNil()) throw new Error("not a PDF");
+  const sizes = [];
+  for (let i = 0; i < Math.min(doc.pageCount, Number(max)); i++) {
+    const page = doc.pageAtIndex(i), b = page.boundsForBox(0).size;
+    const img = page.thumbnailOfSizeForBox($.NSMakeSize(Number(width), Number(width) * b.height / b.width), 0);
+    $.NSBitmapImageRep.imageRepWithData(img.TIFFRepresentation).representationUsingTypeProperties(4, $())
+      .writeToFileAtomically(out + "/" + (i + 1) + ".png", true);
+    sizes.push([b.width, b.height]);
+  }
+  return JSON.stringify({ count: doc.pageCount, sizes });
+}`;
 const POLL_MS = 3000; // A remote file, whose folder can't be watched.
 const SHARED = "shepherd.preview";
-
-const base = (p) => p.split(/[\\/]/).pop() ?? p;
-const dirOf = (p) => p.replace(/[\\/][^\\/]*$/, "") || "/";
-function tilde(p) {
-  const h = home();
-  return p === h ? "~" : p.startsWith(h + "/") ? "~" + p.slice(h.length) : p;
-}
-
-// Opens it with the system's handler: here only, where the window is.
-function systemOpen(path, reveal) {
-  const platform = window()?.platform;
-  if (platform === "macos") return exec("open", reveal ? ["-R", path] : [path]).catch(() => {});
-  if (platform === "windows") return exec("explorer.exe", reveal ? [`/select,${path}`] : [path]).catch(() => {});
-  return exec("xdg-open", [reveal ? dirOf(path) : path]).catch(() => {});
-}
 
 export default class Preview extends View {
   init(_props, cx) {
@@ -79,15 +81,18 @@ export default class Preview extends View {
     const k = kind(path);
     cx.spawn(async (cx) => {
       try {
-        if (k === "image") { await this.loadImage(path, on, quiet); this.error = null; }
-        else {
+        if (k === "image" || k === "pdf") {
+          if (on && !(await this.changed(path, on, quiet))) return;
+          await (k === "pdf" ? this.loadPdf(path, on, quiet) : this.loadImage(path, on, quiet));
+          this.error = null;
+        } else {
           const text = await readTextFile(path, { on: on ?? null });
           if (text === null) { this.error = "This file is no longer there"; return; }
           if (quiet && text === this.text) return;
           this.setText(path, text.length > MAX_TEXT ? text.slice(0, MAX_TEXT) : text, text.length > MAX_TEXT);
         }
       } catch (e) {
-        this.error = String(e?.message ?? e).includes("binary") ? "Binary file · no preview" : "Cannot read this file";
+        this.error = e?.shown ? e.message : String(e?.message ?? e).includes("binary") ? "Binary file · no preview" : "Cannot read this file";
       } finally { cx.notify(); }
     });
   }
@@ -111,23 +116,45 @@ export default class Preview extends View {
         heading: t.ansi4, strong: t.foreground, emphasis: t.ansi3, code: t.ansi2, quote: t.dim, list: t.ansi5, link: t.ansi6 } });
   }
 
-  // Pictures only show from the app's own folder: a copy goes to a hidden cache there.
+  // A remote picture or PDF is sent over again only when its checksum there changes.
+  async changed(path, on, quiet) {
+    const r = await exec("cksum", [path], { on, timeout: 10000 }).catch(() => null);
+    if (r?.code !== 0) return true;
+    const same = quiet && r.stdout === this.sum;
+    this.sum = r.stdout;
+    return !same;
+  }
+
   async loadImage(path, on, quiet) {
-    let data;
-    if (!on) data = await fs.readFile(path);
-    else {
-      const r = await exec("sh", ["-c", 'test $(wc -c < "$1") -le "$2" && base64 < "$1"', "preview", path, String(MAX_IMAGE)], { on, timeout: 20000 })
-        .catch(() => exec("powershell", ["-NoProfile", "-Command", `[Convert]::ToBase64String([IO.File]::ReadAllBytes('${path.replace(/'/g, "''")}'))`], { on, timeout: 20000 }));
-      if (r.code !== 0) throw new Error("Cannot read this picture");
-      data = Buffer.from(r.stdout.replace(/\s+/g, ""), "base64");
+    const data = await bytesOf(path, on, MAX_IMAGE);
+    let rel = await cached(data, base(path));
+    if (CONVERT.has(ext(path))) {
+      if (window()?.platform !== "macos") throw fail("No preview for this kind of picture here");
+      const png = `${rel}.png`;
+      if (!(await fs.exists(`${appHome()}/${png}`))) {
+        const r = await exec("sips", ["-s", "format", "png", `${appHome()}/${rel}`, "--out", `${appHome()}/${png}`], { timeout: 30000 });
+        if (r.code !== 0) throw fail("Cannot read this picture");
+      }
+      rel = png;
     }
-    if (data.length > MAX_IMAGE) throw new Error("This picture is too large to preview");
-    const hash = createHash("sha256").update(data).digest("hex").slice(0, 20);
-    const rel = `mods/shepherd-preview/.cache/${hash}.${ext(path)}`;
     if (quiet && rel === this.image) return;
-    await fs.mkdir(`${appHome()}/mods/shepherd-preview/.cache`, { recursive: true });
-    if (!(await fs.exists(`${appHome()}/${rel}`))) await fs.writeFile(`${appHome()}/${rel}`, data);
     this.image = rel; this.size = data.length;
+  }
+
+  // Each page as a picture: rendered once per content, beside the cached PDF.
+  async loadPdf(path, on, quiet) {
+    if (window()?.platform !== "macos") throw fail("PDF preview needs macOS");
+    const data = await bytesOf(path, on, MAX_PDF);
+    const rel = await cached(data, "file.pdf"), dir = dirOf(rel), meta = `${appHome()}/${dir}/pages.json`;
+    if (quiet && this.pdf?.rel === rel) return;
+    if (!(await fs.exists(meta))) {
+      const r = await exec("osascript", ["-l", "JavaScript", "-e", PDF_JXA, `${appHome()}/${rel}`, `${appHome()}/${dir}`, String(PDF_PAGES), String(PAGE_W * 2)], { timeout: 60000 });
+      if (r.code !== 0) throw fail("Cannot read this PDF");
+      await fs.writeFile(meta, r.stdout.trim());
+    }
+    const { count, sizes } = JSON.parse(await readTextFile(meta));
+    this.pdf = { rel, count, pages: sizes.map(([w, h], i) => ({ src: `${dir}/${i + 1}.png`, h: Math.round(PAGE_W * h / w) })) };
+    this.size = data.length;
   }
 
   view(k) { return this.views[k] ?? "rendered"; }
@@ -159,10 +186,9 @@ export default class Preview extends View {
       run("tab.new", { mod: "shepherd-preview", name: base(path), props: { path, on: on ?? null, tab: true } });
       closeOverlay(props().overlay);
     }));
-    if (!on) {
-      items.push(item("app", "Open with default app", () => systemOpen(path, false)));
-      items.push(item("reveal", "Reveal in folder", () => systemOpen(path, true)));
-    }
+    if (on) items.push(item("download", "Download", () => download(path, on)));
+    items.push(item("app", "Open with default app", () => openHere(path, on)));
+    if (!on) items.push(item("reveal", "Reveal in folder", () => systemOpen(path, true)));
     items.push(item("copy", "Copy path", (cx) => cx.write_to_clipboard(path)));
     return Popover.new("pv-menu").anchor("top_right").open(Boolean(this.menuOpen)).on_open_change((open, cx) => { this.menuOpen = open; cx.notify(); })
       .trigger(div().id("pv-more").size(26).flex().items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
@@ -207,9 +233,21 @@ export default class Preview extends View {
 
   body(t, k) {
     const mono = settings()?.font_family;
-    if (this.error) return div().p(16).text_color(t.dim).child(this.error);
+    const { path, on } = props();
+    const action = (id, label, f) => div().id(id).h(28).px(12).flex().items_center().rounded(6).text_size(12).cursor_pointer()
+      .border_1().border_color(t.border).hover((s) => s.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); f(); }).child(label);
+    if (this.error) return v_flex().p(16).gap(12).items_start().child(div().text_color(t.dim).child(this.error))
+      .child(h_flex().gap(8)
+        .when(Boolean(on), (el) => el.child(action("pv-download", "Download", () => download(path, on))))
+        .child(action("pv-open", "Open with default app", () => openHere(path, on))));
     if (k === "image") return this.image
       ? div().flex_1().min_h(0).w_full().p(16).child(image(this.image).size_full()) // GPUI fits it inside, keeping its shape
+      : div().p(16).text_color(t.dim).child("Loading…");
+    if (k === "pdf") return this.pdf
+      ? v_flex().id("pv-pdf").flex_1().min_h(0).overflow_y_scrollbar().items_center().py(16).gap(12)
+        .children(this.pdf.pages.map((p, i) => div().id(`pv-page-${i}`).flex_none().w(PAGE_W).h(p.h).bg("#ffffff").shadow_md().child(image(p.src).size_full())))
+        .when(this.pdf.count > this.pdf.pages.length, (el) => el.child(div().text_color(t.dim)
+          .child(`Showing the first ${this.pdf.pages.length} of ${this.pdf.count} pages · open with the default app for the rest`)))
       : div().p(16).text_color(t.dim).child("Loading…");
     if (this.text === undefined) return div().p(16).text_color(t.dim).child("Loading…");
     const raw = this.view(k) === "raw" || k === "code";

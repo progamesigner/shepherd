@@ -1,6 +1,8 @@
 // What the preview reads a file as, and the parsing it needs; no host imports, so tests run in node.
 
 const IMAGE = new Set(["png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "svg"]);
+// Pictures GPUI can't decode: macOS's sips turns them into PNG first.
+export const CONVERT = new Set(["heic", "heif", "avif", "tif", "tiff", "psd", "jp2"]);
 export const LANG = { ts: "js", tsx: "js", mts: "js", cts: "js", jsx: "js", mjs: "js", cjs: "js", toml: "yaml", yml: "yaml", jsonc: "json", svelte: "html", vue: "html", htm: "html" };
 
 export const ext = (path) => {
@@ -8,14 +10,15 @@ export const ext = (path) => {
   return name.includes(".") ? name.split(".").pop().toLowerCase() : "";
 };
 
-// "markdown" | "json" | "csv" | "tsv" | "image" | "code"
+// "markdown" | "json" | "csv" | "tsv" | "image" | "pdf" | "code"
 export function kind(path) {
   const e = ext(path);
   if (e === "md" || e === "markdown" || e === "mdx") return "markdown";
   if (e === "json" || e === "jsonc" || e === "geojson" || e === "webmanifest") return "json";
   if (e === "csv") return "csv";
   if (e === "tsv") return "tsv";
-  if (IMAGE.has(e)) return "image";
+  if (IMAGE.has(e) || CONVERT.has(e)) return "image";
+  if (e === "pdf") return "pdf";
   return "code";
 }
 

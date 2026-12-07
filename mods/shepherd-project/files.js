@@ -3,13 +3,15 @@
 // folders adding up what changed under them and ignored paths dimmed. Search reads git's files
 // (or the disk). The Project panel (main.js) shows it as its Files view. Space or a
 // double-click previews a file floating, Enter opens it in a tab (shepherd-preview);
-// right-click for paths, the system's apps, or to hand `@path` to the tab's agent.
+// right-click for paths, the system's apps, a download of a remote file, or to hand `@path` to
+// the tab's agent.
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { spaces, panes, exec, watchFolder, theme, settings, window, run, openOverlay, shared } from "herdr";
 import { paneLocation, goneFolders } from "./where.js";
 import { parseStatus, parseNumstat, markOf, ignoredOf, folderStats, virtualTree, search } from "./git.js";
+import { download, openHere } from "./copy.js";
 
 const location = paneLocation;
 const key = () => JSON.stringify(location());
@@ -319,6 +321,8 @@ export default class Files extends View {
     else items.push(item("fold", row.open ? "Close" : "Open", (cx) => this.toggle(row, cx)));
     if (!this.on) items.push(item("app", "Open with default app", () => this.systemOpen(this.abs(row), false)),
       item("reveal", "Reveal in folder", () => this.systemOpen(this.abs(row), true)));
+    else if (!row.dir) items.push(item("download", "Download", () => download(this.abs(row), this.on)),
+      item("app", "Open with default app", () => openHere(this.abs(row), this.on)));
     items.push(item("rel", "Copy relative path", (cx) => cx.write_to_clipboard(this.fromTop(row.path, row.view))),
       item("abs", "Copy absolute path", (cx) => cx.write_to_clipboard(this.abs(row))));
     if (a) items.push(item("send", `Send @path to ${a.name || a.program?.name || "the agent"}`, (cx) => this.send(row, cx)));
