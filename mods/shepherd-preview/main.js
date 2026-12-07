@@ -1,15 +1,15 @@
 // A read-only preview of one file: Markdown rendered, JSON as a tree, CSV and TSV as a table,
 // pictures, PDF pages (macOS), everything else as syntax-colored code. It reloads when the file
 // changes. A file on another machine can be downloaded here or opened with this machine's app.
-//   Floating: openOverlay({ mod: "shepherd-preview", kind: "window", key: "shepherd-preview", props: { path, on } })
+//   Floating: openOverlay({ mod: "shepherd-preview", kind: "window", width: 1100, height: 760, props: { path, on } })
 //   In a tab: run("tab.new", { mod: "shepherd-preview", name, props: { path, on, tab: true } })
-// `path` is absolute on machine `on` (null: here). A floating copy shares what it shows as
-// `shepherd.preview`, so the Files panel can make it follow its selection; Esc here or in Files
-// (which reopens it with `close: true`) closes it.
+// `path` is absolute on machine `on` (null: here). A floating copy shares what it shows and its
+// overlay id as `shepherd.preview`, so the Files panel can make it follow its selection and close
+// it (Esc there); Esc here closes it too. It has no `key`, so it opens centered every time.
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Popover, TextView } from "gpui-base";
-import { readTextFile, watchFolder, exec, run, theme, settings, props, window, closeOverlay, setShared, appHome, checking } from "herdr";
+import { readTextFile, watchFolder, exec, run, theme, settings, props, window, closeOverlay, setShared, shared, appHome, checking } from "herdr";
 import * as fs from "fs/promises";
 import { kind, ext, LANG, CONVERT, parseTable, parseJSON, jsonRows, jsonPaths, bytes } from "./parse.js";
 import { base, dirOf, tilde, systemOpen, fail, bytesOf, cached, download, openHere } from "./copy.js";
@@ -17,7 +17,7 @@ import { base, dirOf, tilde, systemOpen, fail, bytesOf, cached, download, openHe
 const MAX_TEXT = 2 * 1024 * 1024;
 const MAX_IMAGE = 20 * 1024 * 1024;
 const MAX_PDF = 50 * 1024 * 1024;
-const PDF_PAGES = 50, PAGE_W = 820;
+const PDF_PAGES = 50, PAGE_W = 1000;
 // PDFKit through JXA renders pages to PNG (no install needed); prints each page's size in points.
 const PDF_JXA = `ObjC.import("Quartz"); ObjC.import("AppKit");
 function run([src, out, max, width]) {
@@ -44,7 +44,7 @@ export default class Preview extends View {
     this.handle = cx.focus_handle();
     this.load(cx);
     if (checking()) return;
-    if (this.floating()) setShared(SHARED, { path: props()?.path, on: props()?.on ?? null });
+    if (this.floating()) setShared(SHARED, { path: props()?.path, on: props()?.on ?? null, overlay: props().overlay });
     this.follow(cx);
   }
 
@@ -52,7 +52,8 @@ export default class Preview extends View {
 
   async close() {
     this.code?.release();
-    if (this.floating()) setShared(SHARED, null);
+    // The copy that replaced this one may have shared itself already.
+    if (this.floating() && shared(SHARED)?.overlay === props().overlay) setShared(SHARED, null);
   }
 
   // Changes on disk: watch the folder here, look again every few seconds on another machine.
@@ -261,8 +262,6 @@ export default class Preview extends View {
   render(cx) {
     const t = theme();
     const { path, on } = props() ?? {};
-    // Files closes a floating copy (Esc there) by opening it again with `close`.
-    if (props()?.close && this.floating()) cx.timer.after(1, () => closeOverlay(props().overlay));
     if (!path) return div().p(16).text_color(t.dim).child("No file");
     const k = kind(path), floating = this.floating();
     const json = k === "json" && this.view(k) === "rendered" && this.json && "value" in this.json;

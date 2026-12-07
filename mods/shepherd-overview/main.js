@@ -202,7 +202,7 @@ export default class Overview extends View {
 
   // A changed file in shepherd-preview, as a dialog so it sits above Overview; Esc closes it.
   preview(g, f, d) {
-    openOverlay({ mod: "shepherd-preview", kind: "dialog", width: 900, height: 640,
+    openOverlay({ mod: "shepherd-preview", kind: "dialog", width: 1100, height: 760,
       props: { path: g.top + "/" + f.path, on: machineOf(d.id) } });
   }
 

@@ -8,7 +8,7 @@
 
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
-import { spaces, panes, exec, watchFolder, theme, settings, window, run, openOverlay, shared } from "herdr";
+import { spaces, panes, exec, watchFolder, theme, settings, window, run, openOverlay, closeOverlay, shared } from "herdr";
 import { paneLocation, goneFolders } from "./where.js";
 import { parseStatus, parseNumstat, markOf, ignoredOf, folderStats, virtualTree, search } from "./git.js";
 import { download, openHere } from "./copy.js";
@@ -277,7 +277,12 @@ export default class Files extends View {
     if (!row || row.dir) return;
     const path = this.abs(row);
     if (tab) run("tab.new", { mod: PREVIEW, name: row.name, props: { path, on: this.on ?? null, tab: true } });
-    else openOverlay({ mod: PREVIEW, kind: "window", key: PREVIEW, width: 900, height: 620, props: { path, on: this.on ?? null } });
+    else {
+      // No `key`: a new window opens centered instead of where the last one was dropped.
+      const open = shared(PREVIEW_OPEN);
+      if (open?.overlay) closeOverlay(open.overlay);
+      openOverlay({ mod: PREVIEW, kind: "window", width: 1100, height: 760, props: { path, on: this.on ?? null } });
+    }
   }
 
   select(row, cx) {
@@ -336,7 +341,7 @@ export default class Files extends View {
     if (k === "escape") {
       if (this.menu) this.menu = null;
       else if (this.query) { this.input.set_value(""); this.query = ""; this.found = null; }
-      else if (shared(PREVIEW_OPEN)) openOverlay({ mod: PREVIEW, kind: "window", key: PREVIEW, props: { ...shared(PREVIEW_OPEN), close: true } });
+      else if (shared(PREVIEW_OPEN)?.overlay) closeOverlay(shared(PREVIEW_OPEN).overlay);
       else return;
     } else if (k === "down") go(at + 1);
     else if (k === "up") go(at < 0 ? 0 : at - 1);
