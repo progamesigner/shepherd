@@ -3,7 +3,8 @@
 //   Floating: openOverlay({ mod: "shepherd-preview", kind: "window", key: "shepherd-preview", props: { path, on } })
 //   In a tab: run("tab.new", { mod: "shepherd-preview", name, props: { path, on, tab: true } })
 // `path` is absolute on machine `on` (null: here). A floating copy shares what it shows as
-// `shepherd.preview`, so the Files panel can make it follow its selection.
+// `shepherd.preview`, so the Files panel can make it follow its selection; Esc here or in Files
+// (which reopens it with `close: true`) closes it.
 
 import { View, div, image } from "gpui-kit";
 import { v_flex, h_flex, Editor, EditorState, Popover, TextView } from "gpui-base";
@@ -38,6 +39,7 @@ export default class Preview extends View {
     this.views = {}; // kind -> "rendered" | "raw", kept per kind across files
     try { this.views = JSON.parse(localStorage.getItem("views") ?? "{}"); } catch {}
     this.open = new Set();
+    this.handle = cx.focus_handle();
     this.load(cx);
     if (checking()) return;
     if (this.floating()) setShared(SHARED, { path: props()?.path, on: props()?.on ?? null });
@@ -221,12 +223,16 @@ export default class Preview extends View {
   render(cx) {
     const t = theme();
     const { path, on } = props() ?? {};
+    // Files closes a floating copy (Esc there) by opening it again with `close`.
+    if (props()?.close && this.floating()) cx.timer.after(1, () => closeOverlay(props().overlay));
     if (!path) return div().p(16).text_color(t.dim).child("No file");
     const k = kind(path), floating = this.floating();
     const json = k === "json" && this.view(k) === "rendered" && this.json && "value" in this.json;
     const button = (id, label, tip, action) => div().id(id).size(26).flex().items_center().justify_center().rounded(6).text_color(t.muted).cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground)).tooltip(tip).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }).child(label);
     return v_flex().id("pv").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
+      .track_focus(this.handle).on_mouse_down("left", () => this.handle.focus())
+      .on_key_down((e) => { if (e.key === "escape" && floating) closeOverlay(props().overlay); })
       .when(floating, (el) => el.rounded(10).border_1().border_color(t.border).overflow_hidden())
       .child(h_flex().h(42).flex_none().px(14).gap(10).items_center().border_b_1().border_color(t.border)
         .child(div().flex_none().font_semibold().child(base(path)))

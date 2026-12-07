@@ -14,14 +14,14 @@ function location() {
   const space = spaces().find(s => s.active), f = focused();
   const pane = f?.pane ? panes().find(p => p.pane === f.pane) : null;
   const on = f?.pane === null ? (f.terminal?.includes("/") ? f.terminal.split("/")[0] : null) : space?.machine ?? null;
-  return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id };
+  return { cwd: pane?.cwd || f?.cwd || space?.folder, on, space: space?.id, folder: space?.folder };
 }
 const key = () => JSON.stringify(location());
 const slash = (p) => (p ?? "").replace(/\\/g, "/").replace(/\/+$/, "");
 const under = (root, path) => path ? `${root.endsWith("/") || root.endsWith("\\") ? root : root + "/"}${path}` : root;
 const join = (a, b) => a && b ? `${a}/${b}` : a || b;
 const PER_FOLDER = 500, TOTAL = 5000, FOUND = 500;
-const PREVIEW = "shepherd-preview";
+const PREVIEW = "shepherd-preview", PREVIEW_OPEN = "shepherd.preview";
 
 // One folder from disk: [{ name, dir, link?: target, broken? }].
 async function directory(path, on) {
@@ -36,12 +36,12 @@ async function directory(path, on) {
   // kind: d folder, f file, L link to a folder, l link to a file, x link to nothing; then name, link target.
   const script = 'n=0; for p in "$1"/* "$1"/.[!.]* "$1"/..?*; do [ -e "$p" ] || [ -L "$p" ] || continue; name=${p##*/}; [ "$name" = .git ] && continue; to=; if [ -L "$p" ]; then to=$(readlink "$p"); if [ ! -e "$p" ]; then kind=x; elif [ -d "$p" ]; then kind=L; else kind=l; fi; elif [ -d "$p" ]; then kind=d; else kind=f; fi; printf "%s\\0%s\\0%s\\0" "$kind" "$name" "$to"; n=$((n+1)); [ "$n" -gt 500 ] && break; done; test -d "$1"';
   let r;
-  try { r = await exec("sh", ["-c", script, "files", path], { on }); }
+  try { r = await exec("sh", ["-c", script, "files", path], { on, timeout: 20000 }); }
   catch (e) {
     if (on && String(e).includes("cannot start sh: program not found")) return windowsDirectory();
     throw e;
   }
-  if (r.code !== 0) throw new Error(r.stderr || "Cannot list this folder");
+  if (r.code !== 0) throw new Error(r.stderr?.trim() || `Cannot list ${path}`);
   const fields = r.stdout.split("\0"), out = [];
   for (let i = 0; i + 2 < fields.length; i += 3) {
     const kind = fields[i];
@@ -85,7 +85,8 @@ export default class Files extends View {
     const active = window()?.active !== false, context = this.context;
     const refocused = active && this.windowActive === false;
     this.windowActive = active;
-    if (!context) return;
+    // Switching tabs or panes does not redraw this panel; a new folder is read at once.
+    if (!context || key() !== context.key) { this.refresh(cx); cx.notify(); return; }
     if (refocused && (context.dirtyAt || !context.watch)) context.catchUp = true;
     if (!active || this.loading) return;
     const now = Date.now();
@@ -131,7 +132,7 @@ export default class Files extends View {
   }
 
   refresh(cx) {
-    const { cwd, on } = location(), next = key();
+    const { cwd, on, folder } = location(), next = key();
     const visiting = next !== this.context?.key;
     if (visiting) {
       if (this.context) {
@@ -141,7 +142,7 @@ export default class Files extends View {
       const saved = this.saved.get(next);
       this.context = { key: next, cwd, on, dirtyAt: 0 }; this.root = cwd; this.on = on; this.entries = new Map();
       this.folders = new Set(saved?.folders); this.closed = new Set(saved?.closed); this.sel = saved?.sel ?? null;
-      this.pending = new Set(); this.repo = null; this.prefix = ""; this.error = null; this.limited = false; this.loading = false;
+      this.pending = new Set(); this.repo = null; this.prefix = ""; this.error = null; this.limited = false; this.loading = false; this.gone = null;
       this.known = null; this.found = null; this.menu = null;
     }
     const context = this.context;
@@ -154,21 +155,35 @@ export default class Files extends View {
     this.limited = false;
     cx.spawn(async cx => {
       try {
-        this.watch(cwd, context, cx);
         const dirtyAtListing = context.dirtyAt;
-        for (const path of ["", ...this.folders]) {
-          if (!this.current(context)) return;
-          await this.loadFolder(path, context);
+        // Git runs while the folder is listed; the tree shows first and its colors follow.
+        const scanOf = (dir) => scan(dir, on).catch((error) => ({ top: null, error }));
+        let root = this.root, scanning = scanOf(root);
+        try { await this.loadFolder("", context); }
+        catch (e) {
+          // A pane whose folder is gone (a removed worktree) shows its space's folder instead.
+          if (!this.current(context) || !folder || slash(folder) === slash(root)) throw e;
+          this.gone = root; this.root = root = folder; scanning = scanOf(root);
+          await this.loadFolder("", context);
         }
-        const repo = await scan(cwd, on);
         if (!this.current(context)) return;
+        this.watch(root, context, cx);
+        cx.notify();
+        for (const path of this.folders) {
+          if (!this.current(context)) return;
+          if (!path.startsWith("@")) await this.loadFolder(path, context).catch(() => this.folders.delete(path));
+        }
+        const repo = await scanning;
+        if (!this.current(context)) return;
+        if (repo.error) throw repo.error;
         if (repo.top) {
           repo.stats = folderStats(repo.status, repo.lines);
           const delay = repo.took < 500 ? 0 : Math.min(60000, 5 * repo.took);
           context.watchAt = Date.now() + delay;
           context.pollAt = Date.now() + Math.max(10000, delay);
-          const c = slash(cwd), t = slash(repo.top);
+          const c = slash(root), t = slash(repo.top);
           this.prefix = c.toLowerCase().startsWith(t.toLowerCase() + "/") ? c.slice(t.length + 1) : "";
+          this.repo = repo;
           // Untracked folders opened in Changed come from disk too.
           for (const path of this.folders) if (path.startsWith("@")) await this.loadFolder(path.slice(1), context, "changed").catch(() => {});
         }
@@ -281,7 +296,7 @@ export default class Files extends View {
 
   select(row, cx) {
     this.sel = row ? `${row.view}:${row.path}` : null;
-    const open = shared("shepherd.preview");
+    const open = shared(PREVIEW_OPEN);
     if (row && !row.dir && open && open.path !== this.abs(row)) this.preview(row, false);
     cx.notify();
   }
@@ -333,6 +348,7 @@ export default class Files extends View {
     if (k === "escape") {
       if (this.menu) this.menu = null;
       else if (this.query) { this.input.set_value(""); this.query = ""; this.found = null; }
+      else if (shared(PREVIEW_OPEN)) openOverlay({ mod: PREVIEW, kind: "window", key: PREVIEW, props: { ...shared(PREVIEW_OPEN), close: true } });
       else return;
     } else if (k === "down") go(at + 1);
     else if (k === "up") go(at < 0 ? 0 : at - 1);
@@ -404,6 +420,8 @@ export default class Files extends View {
         .when(Boolean(repo), el => el.child(h_flex().p(2).gap(2).rounded(8).bg(t.surface).border_1().border_color(t.border)
           .child(tab("all", "All")).child(tab("changed", "Changed"))))
         .child(div().flex_1().min_w(0).truncate().text_right().text_size(12).text_color(t.dim).child(this.root?.split(/[\\/]/).pop() ?? "")))
+      .when(Boolean(this.gone), el => el.child(div().px(12).pb(6).text_size(11.5).text_color(t.dim).whitespace_normal()
+        .child(`${this.gone} is gone; showing the space's folder.`)))
       .when(Boolean(repo), el => el.child(v_flex().px(12).pb(8).gap(5)
         .child(h_flex().gap(8).items_center().text_size(12)
           .child(svg("mods/workspace-chrome/branch.svg").size(12).flex_none().text_color(t.dim))
