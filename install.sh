@@ -57,4 +57,13 @@ if [ -d "$copilot" ]; then
     cp "$ROOT/copilot/hooks/shepherd-status.json" "$copilot/hooks/shepherd-status.json"
 fi
 
+# OpenCode reports its session through a TUI plugin. Only where OpenCode is set up.
+opencode="$TARGET/.config/opencode"
+if [ -d "$opencode" ]; then
+    for file in $(cd "$ROOT/opencode" && find plugins -type f); do
+        ensure "$opencode/$file"
+        cp "$ROOT/opencode/$file" "$opencode/$file"
+    done
+fi
+
 info "Installed Shepherd"

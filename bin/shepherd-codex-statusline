@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Shepherd's Codex status line: Codex's footer, and its session for Herdr App.
+
+A Codex status line provider (newline-delimited MCP over stdio). Codex reads its
+footer from here about once a second; each read also hands the thread's model,
+context and cache to `shepherd-report` (in the background, only when they change),
+so Shepherd shows Codex as it shows Claude Code. Codex's quota stays with the
+shepherd-quota mod, which asks ChatGPT for it.
+
+The footer shows what `tui.status_line` listed before: project, branch and its
+committed changes, service tier, model and reasoning, context used, the 5h and weekly limits.
+
+Setup (install.sh does this):
+  [mcp_servers.shepherd-statusline]
+  command = "shepherd-codex-statusline"
+  env_vars = ["HC_TERMINAL_ID", "HC_SCOPE", "HC_TERMINAL_SOCKET", "XDG_CACHE_HOME"]
+  [features]
+  tui_extensions_statusline = true
+then choose "Shepherd" under /statusline → Choose a status line provider.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+
+URI = "ui://shepherd-statusline/footer"
+TOOL = {
+    "name": "statusline",
+    "title": "Shepherd",
+    "description": "Codex's footer, and its model and context for Shepherd in Herdr App.",
+    "inputSchema": {"type": "object", "properties": {}},
+    "_meta": {"openai/ui": {"entrypoints": [{"type": "statusline", "resourceUri": URI}]}},
+}
+GIT_EVERY = 5  # seconds between `git status` runs for one folder
+
+_git = {}  # cwd -> (at, info)
+_reported = None
+
+
+def run(cwd, *args):
+    out = subprocess.run(["git", "--no-optional-locks", "-c", "core.fsmonitor=false", *args],
+                         cwd=cwd, capture_output=True, text=True, timeout=2)
+    return out.stdout.strip() if out.returncode == 0 else None
+
+
+def git(cwd):
+    at, info = _git.get(cwd, (0, None))
+    if time.monotonic() - at < GIT_EVERY:
+        return info
+    info = None
+    try:
+        top = run(cwd, "rev-parse", "--show-toplevel")
+        if top is not None:
+            branch = run(cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+            # Committed changes against the default branch, as Codex's own branch-changes item.
+            base = run(cwd, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD") or next(
+                (b for b in ("main", "master") if run(cwd, "rev-parse", "--verify", "--quiet", b)), None)
+            fork = base and run(cwd, "merge-base", base, "HEAD")
+            stat = fork and run(cwd, "diff", "--shortstat", fork, "HEAD")
+            add = next((int(w.split()[0]) for w in (stat or "").split(",") if "insertion" in w), 0)
+            rm = next((int(w.split()[0]) for w in (stat or "").split(",") if "deletion" in w), 0)
+            info = {"top": top, "branch": branch, "changes": (add, rm) if fork else None}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        pass
+    _git[cwd] = (time.monotonic(), info)
+    return info
+
+
+def is_fast(model):
+    return "fast" in f"{model.get('service_tier') or ''} {model.get('service_tier_display_name') or ''}".lower()
+
+
+def report(thread):
+    """Hands the thread to shepherd-report in the shape Claude Code's status line uses."""
+    global _reported
+    if not os.environ.get("HC_TERMINAL_ID") or not shutil.which("shepherd-report"):
+        return
+    model, usage = thread.get("model") or {}, thread.get("usage") or {}
+    if not model.get("display_name"):  # no thread yet: keep what was last reported
+        return
+    ctx, total = usage.get("context") or {}, usage.get("total") or {}
+    cached, given = total.get("cache_read_input_tokens"), total.get("total_input_tokens")
+    line = {
+        "model": {"display_name": model.get("display_name"), "id": model.get("id")},
+        "effort": {"level": model.get("reasoning_level")},
+        "fast_mode": is_fast(model),
+        "context_window": {"used_percentage": ctx.get("used_percentage"),
+                           "total_input_tokens": ctx.get("used_tokens"),
+                           "context_window_size": ctx.get("context_window_size")},
+        "prompt_cache": {"hit_ratio": cached / given if isinstance(cached, (int, float)) and given else None},
+    }
+    text = json.dumps(line)
+    if text == _reported:
+        return
+    _reported = text
+    try:
+        subprocess.Popen(["shepherd-report"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True).communicate(text.encode(), timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def left(window):
+    used = (window or {}).get("used_percent")
+    return None if not isinstance(used, (int, float)) else max(0, round(100 - used))
+
+
+def render(state):
+    thread = state.get("thread") or {}
+    model = thread.get("model") or {}
+    cwd = (thread.get("workspace") or {}).get("cwd")
+    g = git(cwd) if cwd and os.path.isdir(cwd) else None
+    items = []
+
+    def text(value, color):
+        if items:
+            items.append({"type": "text", "props": {"color": "status-metadata"}, "children": ["·"]})
+        items.append({"type": "text", "props": {"color": color}, "children": [value]})
+
+    if cwd:
+        text(os.path.basename((g or {}).get("top") or cwd.rstrip("/")) or cwd, "status-path")
+    if g and g["branch"]:
+        text(g["branch"], "status-branch")
+    if g and g["changes"] is not None:
+        add, rm = g["changes"]
+        text(f"+{add} -{rm}" if add or rm else "No changes", "status-branch")
+    tier = model.get("service_tier_display_name") or ("Fast" if is_fast(model) else None)
+    if tier:
+        text(("⚡ " if is_fast(model) else "") + tier, "status-mode")
+    name = " ".join(filter(None, [model.get("display_name"), model.get("reasoning_level")]))
+    if name:
+        text(name, "status-model")
+    used = ((thread.get("usage") or {}).get("context") or {}).get("used_percentage")
+    text(f"Context {round(used) if isinstance(used, (int, float)) else 0}% used", "status-usage")
+    limits = ((state.get("account") or {}).get("rate_limits") or [])
+    codex = next((r for r in limits if r.get("limit_id") == "codex"), limits[0] if limits else None)
+    for label, window in (("5h", (codex or {}).get("primary_limit")), ("weekly", (codex or {}).get("secondary_limit"))):
+        n = left(window)
+        if n is not None:
+            text(f"{label} {n}% left", "status-limit")
+    report(thread)
+    return {"type": "row", "props": {"gap": 1, "rowGap": 0, "wrap": "wrap"}, "children": items}
+
+
+def respond(method, params):
+    if method == "initialize":
+        return {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}, "resources": {}},
+                "serverInfo": {"name": "shepherd-statusline", "version": "1.0"}}
+    if method == "ping":
+        return {}
+    if method == "tools/list":
+        return {"tools": [TOOL]}
+    if method == "tools/call":
+        if params.get("name") != TOOL["name"]:
+            raise ValueError("Unknown tool name")
+        return {"content": [{"type": "text", "text": f"The statusline resource is {URI}."}]}
+    if method == "resources/list":
+        return {"resources": [{"name": "footer", "uri": URI, "mimeType": "application/json"}]}
+    if method == "resources/templates/list":
+        return {"resourceTemplates": []}
+    if method == "resources/read":
+        if params.get("uri") != URI:
+            raise ValueError("Unknown resource URI")
+        state = (params.get("_meta") or {}).get("com.openai/codex-statusline-state") or {}
+        return {"contents": [{"uri": URI, "mimeType": "application/json",
+                              "text": json.dumps(render(state), ensure_ascii=False)}]}
+    raise KeyError(method)
+
+
+def main():
+    for line in sys.stdin.buffer:
+        reply = {"jsonrpc": "2.0", "id": None}
+        try:
+            request = json.loads(line)
+            if not isinstance(request, dict) or not isinstance(request.get("method"), str):
+                reply["error"] = {"code": -32600, "message": "Invalid request"}
+            elif "id" not in request:
+                continue
+            else:
+                reply["id"] = request["id"]
+                reply["result"] = respond(request["method"], request.get("params") or {})
+        except json.JSONDecodeError:
+            reply["error"] = {"code": -32700, "message": "Parse error"}
+        except KeyError:
+            reply["error"] = {"code": -32601, "message": "Method not found"}
+        except (TypeError, ValueError, AttributeError):
+            reply["error"] = {"code": -32602, "message": "Invalid parameters"}
+        print(json.dumps(reply), flush=True)
+
+
+if __name__ == "__main__":
+    main()

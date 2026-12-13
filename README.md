@@ -63,6 +63,27 @@ command -v shepherd-report >/dev/null && { printf '%s' "$input" | shepherd-repor
 
 It needs `jq` and `hc`, does nothing outside herdr-core, and writes labels only when a value changes (or every 5 minutes for the quota). Claude Code (`rate_limits`) and Antigravity CLI (`quota` buckets) report quota this way; Copilot CLI's status line carries none. For Antigravity, `shepherd-report` prefers its local language server's quota summary (`RetrieveUserQuotaSummary`, per model group, with 5h buckets on paid tiers): agy hands the server's address and CSRF token only to the commands it runs for its agent, so `shepherd-report` looks for them in the environment of that agy's descendants (found through `hc get`), keeps them in `~/.cache/shepherd/agy-ls-<pid>` (mode 0600) until that agy exits, and sends them only to `localhost`. Until a command has run, the status line's numbers are used.
 
+Antigravity names its thinking level in the model's name (`Gemini 4 Neon (Medium)`); `shepherd-report` splits it into the model and `effort`.
+
+Codex and OpenCode have no status line command, so each has its own way in, and both hand `shepherd-report` the same JSON:
+
+- **Codex** (0.177 and later): `shepherd-codex-statusline` is a Codex status line provider (a small MCP server) that draws Codex's footer, with the items `tui.status_line` used to show, and reports the thread's model, reasoning, context and cache. It is experimental in Codex; enable it in `~/.codex/config.toml`:
+
+  ```toml
+  [features]
+  tui_extensions_statusline = true
+
+  [tui]
+  status_line_provider = { server = "shepherd-statusline", tool = "statusline" }
+
+  [mcp_servers.shepherd-statusline]
+  command = "shepherd-codex-statusline"
+  env_vars = ["HC_TERMINAL_ID", "HC_SCOPE", "HC_TERMINAL_SOCKET", "XDG_CACHE_HOME"]
+  ```
+
+  Codex runs it on the machine where Codex runs, which needs `python3`. `/statusline` → *Choose a status line provider* switches back to Codex's own footer.
+- **OpenCode** (2.x): the TUI plugin `opencode/plugins/shepherd-session` (installed into `~/.config/opencode/plugins` when that directory exists) reads the shown session's last step every 2 seconds: model, variant, tokens against the model's context limit, and cache reads. It runs in each TUI, because OpenCode's server half is shared by every terminal. OpenCode loads it when a TUI starts.
+
 When no label is fresh, `shepherd-quota` asks the machine holding the login. On that machine, `curl` calls the provider's own usage endpoint, so the token never leaves it. These endpoints are undocumented and may change: `api.anthropic.com/api/oauth/usage` for Claude (reads `~/.claude/.credentials.json`, or the macOS Keychain) `chatgpt.com/backend-api/wham/usage` for Codex (reads `~/.codex/auth.json`), `api.github.com/copilot_internal/user` for Copilot (reads Copilot CLI's `~/.copilot/config.json`, else OpenCode's Copilot login, else `gh auth token`), and `opencode.ai/zen/go/v1/usage` for OpenCode Go (reads the OpenCode Console sign-in from `opencode.db`, with `sqlite3` or `python3`; an expired sign-in is refreshed by opening OpenCode). Antigravity has no fallback: its numbers come only from its status line. This needs `curl` and `jq` on that machine.
 
 ## Copilot CLI status
@@ -82,7 +103,7 @@ Shepherd keeps its state on herdr-core terminal labels, so every Herdr client se
 | `shepherd.issue` | Agent or script | `{"n":42,"url":"https://example.com/issues/42"}` |
 | `shepherd.ci` | Agent or script | `{"state":"failed","url":"https://example.com/build/1"}`. With a PR, the badge links to the PR. |
 | `shepherd.preview` | Agent or script | An HTTP or HTTPS URL to open in the browser. |
-| `shepherd.session` | `shepherd-report` | JSON: `model`, `model_id`, `effort`, `thinking`, `fast`, `ctx` (percent, as the agent counts it), `tokens` and `size` (tokens in context and the model's window), `cache` and `pr` (`n`, `url`, `state`, `kind`). |
+| `shepherd.session` | `shepherd-report` (Codex: `shepherd-codex-statusline`; OpenCode: its `shepherd-session` plugin) | JSON: `model`, `model_id`, `effort`, `thinking`, `fast`, `ctx` (percent, as the agent counts it), `tokens` and `size` (tokens in context and the model's window), `cache` and `pr` (`n`, `url`, `state`, `kind`). |
 | `shepherd.quota` | `shepherd-report` | JSON: `provider`, `account` (`id`, `email`, `org`), `five_hour` and `seven_day` (`used` %, `resets` epoch seconds) and `at`. Antigravity's has `source`, `plan` and `windows` (`id`, `used` %, `resets` ISO time, and from the language server `group` and `window`) in place of the two windows. |
 | `shepherd.snooze` | `workspace-agents` | JSON: `until` (epoch ms), `from` (the status when snoozed) and `at`. |
 

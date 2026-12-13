@@ -48,10 +48,13 @@ fi
 account=$(cat "$account_cache" 2>/dev/null)
 [ -n "$account" ] || account='{}'
 
-session=$(jq -c '{
+# Antigravity names its thinking level in the model's name: "Gemini 4 Neon (Medium)".
+session=$(jq -c '(.model.display_name // null) as $name
+  | ($name // "" | capture("^(?<model>.*\\S)\\s*\\((?<effort>[A-Za-z][A-Za-z -]*)\\)$")? // null) as $split
+  | {
     v: 1,
-    model: (.model.display_name // null),
-    effort: (.effort.level // null),
+    model: ($split.model // $name),
+    effort: (.effort.level // ($split.effort | ascii_downcase?) // null),
     thinking: (.thinking.enabled // false),
     fast: (.fast_mode // false),
     ctx: ((.context_window.current_context_used_percentage // .context_window.used_percentage)
