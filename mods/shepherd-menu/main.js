@@ -46,10 +46,11 @@ function agentBlock(f) {
 function copyItems(addresses) {
   const facts = [...new Set(addresses)].map(terminalFacts);
   if (facts.length === 0) return [];
-  const list = [["Copy for agent", "copy", { text: facts.map(agentBlock).join("\n") }]];
-  list.push([facts.length === 1 ? "Copy address" : "Copy addresses", "copy", { text: facts.map((x) => x.address).join("\n") }]);
+  const list = [];
   const folders = [...new Set(facts.map((x) => x.folder).filter(Boolean))];
   if (folders.length) list.push([folders.length === 1 ? "Copy folder" : "Copy folders", "copy", { text: folders.join("\n") }]);
+  list.push([facts.length === 1 ? "Copy address" : "Copy addresses", "copy", { text: facts.map((x) => x.address).join("\n") }]);
+  list.push(["Copy for agent", "copy", { text: facts.map(agentBlock).join("\n") }]);
   return list;
 }
 
@@ -92,8 +93,8 @@ function items(p, git) {
           : []),
         ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal: term.address }]] : []),
         ...(tg.withTab && tabId ? [["Rename tab", "tab.rename", { id: tabId }]] : []),
-        ...copyItems(term ? [term.address] : []),
         ...(term ? badgeItem(term.address) : []),
+        ...copyItems(term ? [term.address] : []),
         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
         ...(tg.withTab && tabId ? [["Close tab", "tab.close", { id: tabId }]] : []),
       ];
@@ -103,8 +104,8 @@ function items(p, git) {
       return [
         ["Rename", "tab.rename", { id: tg.id }],
         ["New tab", "tab.new", { space: tg.space }],
-        ...copyItems(addresses),
         ...(addresses.length === 1 ? badgeItem(addresses[0]) : []),
+        ...copyItems(addresses),
         ["Close", "tab.close", { id: tg.id }],
       ];
     }

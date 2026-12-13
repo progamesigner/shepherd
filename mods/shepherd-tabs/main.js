@@ -306,7 +306,6 @@ export default class Tabs extends View {
       .when(!compact, el => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(12).flex_none().text_color(t.dim)))
       .child(picker())
       .child(div().flex_1().min_w(0))
-      .child(button("tab-new", svg("mods/workspace-chrome/plus.svg").size(15), "New tab", () => openOverlay({ mod: "new-menu", kind: "popup", width: 250, height: 512 })))
       .child(panelButton("project", "Project", "mods/shepherd-project/history/icons/folder.svg", compact))
       .when(Boolean(chatTarget), el => el.child(this.chatButton(t, chatTarget, compact)))
       .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 8).gap(compact ? 3 : 6).flex_none()
