@@ -468,7 +468,6 @@ export default class Overview extends View {
       .child(d.pane ? item("go", "Go to terminal", () => { this.menu = null; this.go(d, close); })
         : item("keep", "Open in tab", () => { this.menu = null; close(); run("terminal.keep", { terminal: d.id }); }))
       .child(item("peek", "Peek", () => { this.menu = null; close(); run("terminal.peek", { terminal: d.id }); }));
-    // A new space starts in the typed folder ("" or ~: the machine's home), with a terminal or an agent.
     const typed = this.field.value().trim(), folder = typed && typed !== "~" ? { folder: typed } : {};
     const open = argv => cx => {
       done(cx);
@@ -476,7 +475,7 @@ export default class Overview extends View {
       run("space.new", { machine: m.machine ?? "", ...folder, ...(argv ? { argv } : {}), focus: false });
     };
     if (m.newSpace) list
-      .child(field("New space on " + m.name + " · folder", "Empty starts in its home folder"))
+      .child(field("New space on " + m.name + " · folder", "Blank or ~ uses the focused folder on the same machine, otherwise home."))
       .children(this.folders(m.machine, typed === "~" ? "" : typed).filter(f => f !== typed).map(f => h_flex().id("dir-" + f).h(26).px(9)
         .items_center().rounded(6).cursor_pointer().hover(s => s.bg(t.hover)).text_size(11.5).text_color(t.muted)
         .on_click((_e, cx) => { cx.stop_propagation(); this.field.set_value(f); this.field.focus(); cx.notify(); })
