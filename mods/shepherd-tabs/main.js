@@ -1,7 +1,8 @@
 // Shepherd's active-space toolbar, compact tab picker, Project panel and agent chat controls.
 import { View, div, svg, image } from "gpui-kit";
-import { Button, h_flex, v_flex, ScrollHandle } from "gpui-base";
-import { spaces, panes, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
+import { Button, h_flex, v_flex, ScrollHandle, HoverCard } from "gpui-base";
+import { spaces, panes, terminals, layoutOptions, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
+import { WARN_AT, QUOTA_AT, account, meter, contextCard, folder, label as labelOf, prPill } from "./card.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
@@ -27,6 +28,53 @@ function label(tab, lead) {
   return (tab.name === prog || !tab.named) && telling ? live : base;
 }
 
+// A lone pane has no header unless the layout shows one: the tab bar says what it would.
+function loneHeader(all, tab) {
+  if (layoutOptions()?.lone_header === "show") return null;
+  const here = all.filter(p => p.tab === tab);
+  if (here.length !== 1) return null;
+  const pane = here[0], address = pane.terminal;
+  const term = terminals().find(t => t.address === address);
+  // Only an agent's own report counts: a shell left behind keeps its labels.
+  const session = pane.program?.agent ? labelOf(term, "shepherd.session") : null;
+  const ctx = Number.isFinite(session?.ctx) ? session.ctx : null;
+  // Codex and others report no context, only their account's limits through shepherd-quota.
+  const acct = pane.program?.agent ? account(address) : null;
+  const tight = (acct?.windows ?? []).slice(0, 2).filter(w => Number.isFinite(w.left) && 100 - w.left >= QUOTA_AT);
+  const pr = typeof session?.pr?.n === "number" ? session.pr : null;
+  const name = pane.name || term?.labels?.["shepherd.pane-name"] || pane.program?.name || "Terminal";
+  return { ctx, session, acct, tight, pr, name, id: address?.split("/").pop() ?? "" };
+}
+
+// The focused pane's branch, with the sidebar's counts when its space sits on the same branch.
+function gitChip(t, pane, space) {
+  if (!pane?.branch) return null;
+  const g = shared("shepherd.spaces.git")?.[space?.id];
+  const same = g?.branch === pane.branch ? g : null;
+  const ahead = same?.ahead ?? 0, behind = same?.behind ?? 0, dirty = same?.dirty ?? 0;
+  const tip = [pane.branch, ahead && `${ahead} ahead`, behind && `${behind} behind`, dirty && `${dirty} changed files`].filter(Boolean).join(" · ");
+  const count = (id, glyph, n, color) => h_flex().id(id).flex_none().gap(2).items_center().text_color(color)
+    .child(div().text_size(10).child(glyph)).child(div().child(String(n)));
+  return h_flex().id("tab-git").flex_none().max_w(240).h(22).pl(6).pr(8).gap(7).items_center().rounded(11)
+    .bg(t.hover).text_size(11.5).tooltip(tip)
+    .child(h_flex().min_w(0).gap(5).items_center().text_color(t.muted)
+      .child(svg("mods/shepherd-project/history/icons/branch.svg").size(12).flex_none().text_color(t.dim))
+      .child(div().min_w(0).truncate().font_medium().child(pane.branch)))
+    .when(ahead > 0, el => el.child(count("tab-git-ahead", "↑", ahead, t.ansi2)))
+    .when(behind > 0, el => el.child(count("tab-git-behind", "↓", behind, t.ansi4)))
+    .when(dirty > 0, el => el.child(h_flex().id("tab-git-dirty").flex_none().gap(4).items_center().text_color(t.ansi3)
+      .child(div().size(6).rounded(3).bg(t.ansi3)).child(div().child(String(dirty)))));
+}
+
+function quota(t, { ctx: used, session, acct, tight, name, id }) {
+  return HoverCard.new("tab-quota").anchor("top_right").open_delay(250)
+    .trigger(h_flex().id("tab-quota-t").flex_none().h(18).px(6).gap(6).items_center().rounded(5)
+      .border_1().border_color(t.border).text_size(11).text_color(used >= WARN_AT ? t.ansi1 : t.muted)
+      .when(used !== null, el => el.child(meter(t, used, 28)).child((used >= WARN_AT ? "⚠ " : "") + used + "%"))
+      .children(tight.map(w => div().text_color(w.left < 20 ? t.ansi1 : t.foreground).child(w.label + " ⚠ " + w.left + "% left"))))
+    .content(contextCard(t, name, id, session, acct, Date.now()));
+}
+
 function shownPanel(panel, body) {
   return panel && !panel.hidden ? body?.active ?? null : null;
 }
@@ -36,7 +84,7 @@ function savedPanels() {
     const panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
     // Files, Changes and Graph, saved before they joined, all mean the Project panel now.
     if (panels && typeof panels === "object" && !Array.isArray(panels))
-      return Object.fromEntries(Object.entries(panels).map(([k, v]) => [k, typeof v === "string" ? "project" : v]));
+      return Object.fromEntries(Object.entries(panels).map(([k, v]) => [k, typeof v === "string" && v !== "preview" ? "project" : v]));
   } catch {}
   return {};
 }
@@ -242,6 +290,8 @@ export default class Tabs extends View {
     const shown = space?.tabs ?? [];
     const tab = shown.find(item => item.active);
     const allPanes = panes();
+    const lone = tab && loneHeader(allPanes, tab.id);
+    const lonePane = lone ? allPanes.find(p => p.tab === tab.id) : null;
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     rememberWidth(root, sidebar);
     this.syncSidebar(sidebar);
@@ -249,13 +299,12 @@ export default class Tabs extends View {
     const leftMargin = findNode(root, "sheet-left-margin");
     if (leftMargin && Boolean(leftMargin.hidden) === Boolean(sidebar?.hidden))
       run(sidebar?.hidden ? "layout.show" : "layout.hide", { id: "sheet-left-margin" });
-    // Shepherd: one panel, Project (Files, Changes and History).
-    const enabled = ["project"];
+    const enabled = ["project", "preview"];
     this.syncChat(root);
     const chatTarget = this.chatTarget();
     const windows = w?.platform === "windows";
     const zoom = settings().zoom;
-    const compact = (this.rowWidth ?? 800) / zoom < 620;
+    const compact = (this.rowWidth ?? 900) / zoom < 830;
     const lights = w?.platform === "macos" && !w.fullscreen && root?.traffic_lights
       ? (root.traffic_lights[0] + 64) / zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0) : 0;
     const stop = (_e, cx) => cx.stop_propagation();
@@ -275,21 +324,25 @@ export default class Tabs extends View {
     const windowIcon = name => svg(`mods/tabs/win-${name}.svg`).size(windows ? 16 : 14);
     const activeLead = allPanes.find(p => p.tab === tab?.id && p.program?.agent) ?? allPanes.find(p => p.tab === tab?.id);
     const activeProgram = activeLead?.program;
-    const picker = () => h_flex().id("active-tab-picker").h(30).max_w(compact ? 240 : 420).min_w(0).px(9).gap(8).items_center().rounded(7)
-      .bg(t.raised).text_color(t.foreground).hover(el => el.bg(t.hover)).cursor_pointer()
-      .accessibility_label(`Choose tab in ${space?.name ?? "this space"}`).tooltip(`${space?.name ?? "Space"} · ${tab ? label(tab, activeLead) : "No tab"}`)
+    const openPicker = () => openOverlay({ mod: "shepherd-tabs", kind: "popup", width: 280,
+      height: Math.min(380, Math.max(50, shown.length * 32 + 10)), props: { ids: shown.map(item => item.id) } });
+    // The tab's name only says where you are: the chevron on the right chooses tabs.
+    const picker = () => h_flex().id("active-tab-picker").h(30).max_w(compact ? 240 : 420).min_w(0).px(4).gap(8).items_center()
+      .text_color(t.foreground).tooltip(`${space?.name ?? "Space"} · ${tab ? label(tab, activeLead) : "No tab"}`)
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         if (tab) openOverlay({ mod: "shepherd-menu", kind: "popup", width: 220, height: 290,
           props: { tab: "tab", target: { id: tab.id, space: space.id } } });
       })
-      .on_mouse_down("left", stop).on_click(() => openOverlay({ mod: "shepherd-tabs", kind: "popup", width: 280,
-        height: Math.min(380, Math.max(50, shown.length * 32 + 10)), props: { ids: shown.map(item => item.id) } }))
       .when(Boolean(activeProgram?.icon), el => el.child(activeProgram.tint ? svg(activeProgram.icon).size(14).text_color(t.muted) : image(activeProgram.icon).size(14)))
       .child(div().min_w(0).truncate().child(tab ? label(tab, activeLead) : "No tab"))
       .when(tab?.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-      .when(tab?.status === "blocked" || tab?.status === "done", el => el.child(div().size(6).rounded(3).flex_none().bg(t[tab.status])))
-      .child(svg("mods/workspace-chrome/chevron-down.svg").size(12).flex_none().text_color(t.dim));
+      .when(tab?.status === "blocked" || tab?.status === "done", el => el.child(div().size(6).rounded(3).flex_none().bg(t[tab.status])));
+    const chooser = () => div().id("active-tab-chooser").size(28).flex_none().flex().items_center().justify_center().rounded(6)
+      .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .accessibility_label(`Choose tab in ${space?.name ?? "this space"}`).tooltip("Choose tab")
+      .on_mouse_down("left", stop).on_click(openPicker)
+      .child(svg("mods/workspace-chrome/chevron-down.svg").size(14));
     const captionSize = windows ? 28 : 22;
     return h_flex().id("active-space-toolbar").relative().size_full().min_w(0).pl(Math.max(10, lights)).pr(10).gap(8).items_center()
       .on_size_change(({ width }, cx) => {
@@ -305,8 +358,15 @@ export default class Tabs extends View {
       .when(!compact, el => el.child(div().px(3).flex_none().text_size(11).text_color(t.muted).truncate().max_w(150).child(space?.name ?? "Space")))
       .when(!compact, el => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(12).flex_none().text_color(t.dim)))
       .child(picker())
-      .child(div().flex_1().min_w(0))
+      .when(Boolean(lonePane?.branch), el => el.child(gitChip(t, lonePane, space)))
+      .when(Boolean(lone?.pr), el => el.child(prPill(t, "tab-pr", lone.pr)))
+      // The folder sits centred in the room the two ends leave.
+      .child(h_flex().flex_1().min_w(0).justify_center().text_size(11.5).text_color(t.dim)
+        .when(Boolean(lonePane?.cwd) && !compact, el => el.child(div().min_w(0).truncate().child(folder(lonePane.cwd)))))
+      .when(Boolean(lone && (lone.ctx !== null || lone.tight.length)), el => el.child(quota(t, lone)))
+      .child(chooser())
       .child(panelButton("project", "Project", "mods/shepherd-project/history/icons/folder.svg", compact))
+      .child(panelButton("preview", "Preview", "mods/workspace-chrome/monitor.svg", compact))
       .when(Boolean(chatTarget), el => el.child(this.chatButton(t, chatTarget, compact)))
       .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 8).gap(compact ? 3 : 6).flex_none()
         .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, compact ? 20 : captionSize))

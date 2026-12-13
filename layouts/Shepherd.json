@@ -443,6 +443,13 @@
                               "bare": true
                             }
                           }
+                        },
+                        {
+                          "id": "preview",
+                          "type": "block",
+                          "content": {
+                            "mod": "shepherd-live"
+                          }
                         }
                       ]
                     }
