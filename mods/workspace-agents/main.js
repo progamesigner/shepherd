@@ -1141,18 +1141,21 @@ export default class Agents extends View {
             .when(typeof pr?.n === "number", (el) => el.child(this.prPill(t, `pr-${hk}`, pr))),
         )
         .when(subs.length > 0, el => el.child(fold(a, subs)))
-        .when(hovered && !snooze, el => el
-          .child(this.hoverButton(t, `snooze-${hk}`, "clock", "Snooze", () => openOverlay({
-            mod: "workspace-agents", kind: "popup", width: 220, height: 150,
-            props: { snoozeMenu: { address: a.address, status: a.status } },
-          }))))
-        .when(hovered && Boolean(snooze), el => el
-          .child(this.hoverButton(t, `wake-${hk}`, "x", "Wake now", () => this.wake(a.address))))
+        .when(hovered, el => el.child(
+          div().absolute().right(6).top(0).bottom(0).flex().items_center()
+            .child(snooze
+              ? this.hoverButton(t, `wake-${hk}`, "x", "Wake now", () => this.wake(a.address))
+              : this.hoverButton(t, `snooze-${hk}`, "clock", "Snooze", () => openOverlay({
+                mod: "workspace-agents", kind: "popup", width: 220, height: 150,
+                props: { snoozeMenu: { address: a.address, status: a.status } },
+              }))),
+        ))
         .when(hovered && Boolean(a.address), (el) => el.child(
           div().absolute().left(6).top(0).bottom(0).w(20).flex().items_center()
             .child(this.pinButton(t, `ag-${hk}`, a.address, isPinned)),
         ))
         .child(h_flex().h(20).flex_none().items_center()
+          .when(hovered, el => el.opacity(0))
           .child(this.status(t, a, byPriority && !isPinned && !snooze)));
     };
 
