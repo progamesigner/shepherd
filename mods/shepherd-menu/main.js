@@ -4,15 +4,12 @@
 // ↑/↓ move, Enter runs, Esc closes. An item is [label, command, args];
 // a command "worktree" opens the worktree dialog instead.
 //
-// Shepherd additions:
-//   - pane and tab menus copy what an agent needs to find a terminal: its address, its pane
-//     ID (for herdr-app commands), the herdr-core labels of its tab and space, its folder,
-//     or all of that as one block with the commands to read, message and show it.
+// Shepherd additions: concise agent copy actions and inline terminal badges.
 //   - target.withTab (the sidebar's pane rows) adds the pane's tab: Rename tab, Close tab.
 
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
-import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, agents, exec, notify } from "herdr";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, agents, exec, hc, notify } from "herdr";
 
 // Where a space is now: its first terminal's live folder, else where it was made.
 function place(s) {
@@ -28,74 +25,40 @@ async function checkout(folder, on) {
   return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
 }
 
-const machineOf = (address) => (address?.includes("/") ? address.slice(0, address.indexOf("/")) : null);
-
-// The app's ids carry "<machine>/" for other machines; herdr-core labels don't.
-const localId = (id) => (id?.includes("/") ? id.slice(id.indexOf("/") + 1) : id);
-
-function tabInfo(tabId) {
-  for (const s of spaces()) {
-    const tab = (s.tabs ?? []).find((c) => c.id === tabId);
-    if (tab) return { tab, space: s };
-  }
-  return { tab: null, space: null };
-}
-
-const tabName = (tab, index) => (tab && !/^tb[0-9a-f]+$/.test(tab.name) ? tab.name : tab ? `Tab ${index + 1}` : "Tab");
-
 // One terminal, as an agent on any machine can find it again.
-function terminalFacts(address, host) {
+function terminalFacts(address) {
   const term = terminals().find((t) => t.address === address);
   const pane = panes().find((p) => p.terminal === address);
   const agent = agents().find((a) => a.address === address);
-  const { tab, space } = tabInfo(pane?.tab ?? agent?.tab);
-  const machine = machineOf(address) ?? space?.machine ?? null;
-  const index = space ? space.tabs.findIndex((c) => c.id === tab?.id) : 0;
+  const tab = spaces().flatMap(s => s.tabs ?? []).find(t => t.id === (pane?.tab ?? agent?.tab));
   return {
     address,
-    machine: machine ?? (host ? `${host} (the computer running Herdr)` : "the computer running Herdr"),
-    program: agent?.program?.name ?? pane?.program?.name ?? term?.program?.name ?? null,
-    status: agent?.status ?? null,
-    name: term?.labels?.["shepherd.pane-name"] || pane?.name || null,
-    tabName: tabName(tab, index),
-    tabLabel: term?.labels?.["herdr.tab"] ?? localId(tab?.id) ?? null,
-    spaceName: space?.name ?? null,
-    spaceLabel: term?.labels?.["herdr.space"] ?? localId(space?.id) ?? null,
+    taskName: term?.labels?.["shepherd.pane-name"] || tab?.name || pane?.name || agent?.program?.name || pane?.program?.name || term?.program?.name || "Terminal",
     folder: pane?.cwd ?? term?.foreground?.cwd ?? term?.cwd ?? null,
-    pane: pane?.pane ?? null,
   };
 }
 
 function agentBlock(f) {
-  return [
-    `Herdr terminal ${f.address}${f.name ? ` (${f.name})` : ""}`,
-    f.program && `- program: ${f.program}${f.status ? ` (${f.status})` : ""}`,
-    `- machine: ${f.machine}`,
-    `- tab: ${f.tabName}${f.tabLabel ? ` (herdr.tab=${f.tabLabel})` : ""}`,
-    f.spaceName && `- space: ${f.spaceName}${f.spaceLabel ? ` (herdr.space=${f.spaceLabel})` : ""}`,
-    f.folder && `- folder: ${f.folder}`,
-    f.pane && `- pane: ${f.pane}`,
-    `- read it: hc read ${f.address} --lines 100`,
-    `- message it: hc send ${f.address} "<message>"`,
-    f.pane && `- show it in Herdr (on the computer running Herdr): herdr-app do pane.focus --pane ${f.pane}`,
-  ].filter(Boolean).join("\n");
+  return [f.taskName, f.address, f.folder].filter(Boolean).join(" — ");
 }
 
-// The copy items for a set of terminals (one pane, or every pane of a tab).
-function copyItems(addresses, host) {
-  const facts = addresses.map((a) => terminalFacts(a, host));
+// Copy rows for a terminal or every terminal in a tab.
+function copyItems(addresses) {
+  const facts = [...new Set(addresses)].map(terminalFacts);
   if (facts.length === 0) return [];
-  const f = facts[0];
-  const list = [["Copy for agent", "copy", { text: facts.map(agentBlock).join("\n\n") }]];
-  list.push([facts.length === 1 ? "Copy terminal address" : "Copy terminal addresses", "copy", { text: facts.map((x) => x.address).join("\n") }]);
-  const paneIds = facts.map((x) => x.pane).filter(Boolean);
-  if (paneIds.length) list.push([paneIds.length === 1 ? "Copy pane ID" : "Copy pane IDs", "copy", { text: paneIds.join("\n") }]);
-  if (f.tabLabel) list.push(["Copy tab ID", "copy", { text: f.tabLabel }]);
-  if (f.folder) list.push(["Copy folder", "copy", { text: f.folder }]);
+  const list = [["Copy for agent", "copy", { text: facts.map(agentBlock).join("\n") }]];
+  list.push([facts.length === 1 ? "Copy address" : "Copy addresses", "copy", { text: facts.map((x) => x.address).join("\n") }]);
+  const folders = [...new Set(facts.map((x) => x.folder).filter(Boolean))];
+  if (folders.length) list.push([folders.length === 1 ? "Copy folder" : "Copy folders", "copy", { text: folders.join("\n") }]);
   return list;
 }
 
-function items(p, git, host) {
+function badgeItem(address) {
+  const current = terminals().find((t) => t.address === address)?.labels?.["shepherd.badge"] ?? "";
+  return [[current ? "Edit badge…" : "Set badge…", "badge", { address, current }]];
+}
+
+function items(p, git) {
   p = p ?? {};
   const tg = p.target ?? {};
   switch (p.tab) {
@@ -129,17 +92,19 @@ function items(p, git, host) {
           : []),
         ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal: term.address }]] : []),
         ...(tg.withTab && tabId ? [["Rename tab", "tab.rename", { id: tabId }]] : []),
-        ...copyItems(term ? [term.address] : [], host),
+        ...copyItems(term ? [term.address] : []),
+        ...(term ? badgeItem(term.address) : []),
         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
         ...(tg.withTab && tabId ? [["Close tab", "tab.close", { id: tabId }]] : []),
       ];
     }
     case "tab": {
-      const addresses = panes().filter((x) => x.tab === tg.id && x.terminal).map((x) => x.terminal);
+      const addresses = [...new Set(panes().filter((x) => x.tab === tg.id && x.terminal).map((x) => x.terminal))];
       return [
         ["Rename", "tab.rename", { id: tg.id }],
         ["New tab", "tab.new", { space: tg.space }],
-        ...copyItems(addresses, host),
+        ...copyItems(addresses),
+        ...(addresses.length === 1 ? badgeItem(addresses[0]) : []),
         ["Close", "tab.close", { id: tg.id }],
       ];
     }
@@ -164,7 +129,7 @@ function items(p, git, host) {
 
 function menuIcon(command, args) {
   if (command === "copy") return "mods/shepherd-menu/copy.svg";
-  const name = command.endsWith(".close") ? "x" : command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
+  const name = command.endsWith(".close") ? "x" : command === "badge" || command.endsWith(".rename") ? "square-pen" : command.endsWith(".new") ? "plus" : command === "worktree" ? "git-branch" : command === "app.help" ? "terminal" : command === "app.theme" ? "settings" : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right") : command === "pane.zoom" ? "square" : "terminal";
   return `mods/workspace-chrome/${name}.svg`;
 }
 
@@ -186,13 +151,11 @@ function separated(list, i) {
   return command === "app.help" || (command === "app.theme" && before !== "app.theme");
 }
 
-// The computer running Herdr, for terminals on it (their addresses have no machine).
-let host = null;
-
 export default class Menu extends View {
   init(_props, cx) {
     this.at = 0;
     this.git = null;
+    this.badge = null;
     this.handle = cx.focus_handle();
     this.handle.focus();
     const p = props();
@@ -203,17 +166,35 @@ export default class Menu extends View {
         this.git = await checkout(folder, space.machine).catch(() => null);
         cx.notify();
       });
-    if (host === null && (p?.tab === "pane" || p?.tab === "tab"))
-      cx.spawn(async (cx) => {
-        const r = await exec("hostname", ["-s"]).catch(() => null);
-        host = r?.stdout?.trim() || "";
-        cx.notify();
-      });
   }
 
   choose(i, cx) {
-    const it = items(props(), this.git, host)[i];
+    const it = items(props(), this.git)[i];
     if (!it) return;
+    if (it[1] === "badge") {
+      this.badge = { ...it[2], error: null };
+      this.badgeInput = InputState.new({ placeholder: "Up to 24 characters" });
+      let current = it[2].current;
+      try {
+        const data = JSON.parse(current);
+        if (typeof data?.text === "string") {
+          this.badge.data = data;
+          current = data.text;
+        }
+      } catch {}
+      this.badgeInput.set_value(current);
+      this.badgeInput.on("change", (_e, cx) => {
+        const value = [...this.badgeInput.value().replace(/[\u0000-\u001f\u007f]/g, " ")];
+        if (value.length > 24) this.badgeInput.set_value(value.slice(0, 24).join(""));
+        else if (value.join("") !== this.badgeInput.value()) this.badgeInput.set_value(value.join(""));
+        if (this.badge) this.badge.error = null;
+        cx.notify();
+      });
+      this.badgeInput.on("submit", (_e, cx) => this.saveBadge(cx));
+      this.badgeInput.focus();
+      cx.notify();
+      return;
+    }
     closeOverlay(props()?.overlay);
     if (it[1] === "copy") {
       cx.write_to_clipboard(it[2].text);
@@ -223,9 +204,29 @@ export default class Menu extends View {
     else run(it[1], it[2]);
   }
 
+  saveBadge(cx, clear = false) {
+    const editor = this.badge;
+    if (!editor || editor.saving) return;
+    const value = clear ? "" : [...this.badgeInput.value().replace(/[\u0000-\u001f\u007f]/g, " ")].slice(0, 24).join("").trim();
+    editor.saving = true;
+    cx.notify();
+    const label = value && editor.data ? JSON.stringify({ ...editor.data, text: value }) : value;
+    cx.spawn(async cx => {
+      try {
+        const r = await hc(["label", editor.address, "shepherd.badge=" + label]);
+        if (r.code !== 0) throw Error((r.stderr || r.stdout || "hc label failed").trim());
+        closeOverlay(props()?.overlay);
+      } catch (error) {
+        editor.saving = false;
+        editor.error = String(error.message ?? error).slice(0, 120);
+        cx.notify();
+      }
+    });
+  }
+
   render(cx) {
     const t = theme();
-    const list = items(props(), this.git, host);
+    const list = items(props(), this.git);
     return v_flex()
       .id("menu")
       .track_focus(this.handle)
@@ -235,6 +236,13 @@ export default class Menu extends View {
       .bg(t.popover)
       .text_size(12.8)
       .on_key_down((e, cx) => {
+        if (this.badge) {
+          if (this.badge.saving) return;
+          if (e.key === "escape") { this.badge = null; this.handle.focus(); cx.notify(); }
+          else if (e.key === "enter") this.saveBadge(cx);
+          else return;
+          return;
+        }
         if (e.key === "down") this.at = (this.at + 1) % list.length;
         else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
         else if (e.key === "enter") this.choose(this.at, cx);
@@ -242,13 +250,13 @@ export default class Menu extends View {
         else return;
         cx.notify();
       })
-      .children(
+      .children(this.badge ? this.renderBadge(t, cx) :
         list.map((it, i) =>
           v_flex()
             .when(separated(list, i), (el) => el.child(div().mx(7).my(4).h(1).bg(t.border)))
             .child(h_flex()
             .id(`mi-${i}`)
-            .h(31)
+            .h(29)
             .px(8)
             .gap(9)
             .rounded(7)
@@ -263,5 +271,18 @@ export default class Menu extends View {
             .child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))),
         ),
       );
+  }
+
+  renderBadge(t, cx) {
+    const row = (label, action) => h_flex().h(30).px(8).gap(8).items_center().rounded(7).hover((s) => s.bg(t.hover))
+      .on_click((_e, cx) => action(cx)).child(div().text_color(t.foreground).child(label));
+    return [
+      div().px(8).py(5).text_color(t.foreground).child(this.badge.current ? "Edit badge" : "Set badge"),
+      div().w_full().child(Input.new(this.badgeInput).w_full().px(8).py(5).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.8).text_color(t.foreground)),
+      row("Save", (cx) => this.saveBadge(cx)),
+      ...(this.badge.current ? [row("Clear badge", (cx) => this.saveBadge(cx, true))] : []),
+      row("Cancel", (cx) => { if (this.badge.saving) return; this.badge = null; this.handle.focus(); cx.notify(); }),
+      ...(this.badge.error ? [div().px(8).text_size(11).text_color(t.blocked).child(this.badge.error)] : []),
+    ];
   }
 }

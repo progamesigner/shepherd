@@ -1,7 +1,7 @@
 // The workspace list: every space with its agents and plain terminals (grouped), or
 // agents by urgency then the terminals (priority). Parents take their most urgent
 // sub-agent's place. A viewed done agent stays in Done until left. Hovering a row turns
-// its status into a close button: the tab when the row is its only pane, else the pane.
+// its status into a snooze or wake button.
 // Spaces show their git and fold; their + opens the New menu there. See spaces.js.
 // The sort button lives in the sidebar's top bar (shepherd-brand); it opens sortMenu here.
 // In a space, drag a row onto another to reorder its tab, as in the tabs bar.
@@ -22,6 +22,7 @@ import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, hc, exec, notify, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, layoutOptions, home } from "herdr";
 import { SpaceState, assignColors, avatarFill, gitTail, chevron } from "./spaces.js";
 import { toggleSidebar } from "./sidebar.js";
+import { badgeFor, safeURL } from "./badges.js";
 
 function find(node, id) {
   if (node?.id === id) return node;
@@ -90,7 +91,6 @@ function oneLine(value) {
 const TAB_NAME_LABELS = ["shepherd.tab-name", "herdr.tab-name"];
 const SPACE_NAME = "shepherd.space-name";
 const PANE_NAME = "shepherd.pane-name";
-const SESSION = "shepherd.session";
 const SNOOZE = "shepherd.snooze";
 
 function jsonLabel(terminal, key) {
@@ -133,13 +133,11 @@ function snoozeChoices(now) {
 }
 
 function openURL(url) {
-  if (typeof url !== "string" || !/^https:\/\//.test(url)) return;
+  if (!safeURL(url)) return;
   const platform = window()?.platform;
   const [command, args] = platform === "macos" ? ["open", [url]] : platform === "windows" ? ["explorer.exe", [url]] : ["xdg-open", [url]];
   exec(command, args).catch(() => {});
 }
-
-const PR_STATE = { approved: "Approved", changes_requested: "Changes requested", pending: "Waiting for review", draft: "Draft" };
 
 const RANK = { blocked: 4, done: 3, working: 2, idle: 1 };
 // A sub-agent without a pane isn't in agents(): its raw word, error counting as
@@ -629,8 +627,9 @@ export default class Agents extends View {
     return div().size(7).mx(3).flex_none().rounded(4).bg(a.status === "done" ? color : t.dim + "00");
   }
 
-  prPill(t, id, pr) {
-    const color = pr.state === "approved" ? t.done : pr.state === "changes_requested" ? t.blocked : pr.state === "draft" ? t.dim : t.accent;
+  badgePill(t, id, badge) {
+    const named = t[badge.color];
+    const color = badge.color?.startsWith("#") ? badge.color : typeof named === "string" ? named : t.accent;
     return div()
       .id(id)
       .flex_none()
@@ -644,14 +643,13 @@ export default class Agents extends View {
       .text_size(10)
       .font_medium()
       .text_color(color)
-      .cursor_pointer()
-      .hover((s) => s.bg(color + "1f"))
-      .tooltip(`${pr.kind === "mr" ? "Merge request" : "Pull request"} #${pr.n}${PR_STATE[pr.state] ? ` · ${PR_STATE[pr.state]}` : ""}`)
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        openURL(pr.url);
-      })
-      .child(`${pr.kind === "mr" ? "!" : "#"}${pr.n}`);
+      .when(Boolean(badge.url), (el) => el.cursor_pointer().hover((s) => s.bg(color + "1f"))
+        .on_click((_e, cx) => {
+          cx.stop_propagation();
+          openURL(badge.url);
+        }))
+      .tooltip(badge.title)
+      .child(div().max_w(99).truncate().child(badge.text));
   }
 
   hoverButton(t, id, iconName, tip, action) {
@@ -754,6 +752,7 @@ export default class Agents extends View {
     const running = p.program && !p.program.shell && p.program.name ? p.program.name : "";
     const second = [running !== paneName && running, folder(p.cwd)].filter(Boolean).join(" · ") || clean(p.title);
     const isPinned = Boolean(terminal?.labels?.["herdr.pinned"]);
+    const badge = badgeFor(terminal, ctx.gitFor(p));
     const hovered = this.hovered === key;
     const pic = icon(p.program, 16, t.dim) ?? div().size(16).flex_none().flex().items_center().justify_center()
       .rounded(4).border(1.5).border_color(t.input).text_size(7.5).font_bold().text_color(t.dim).child(">_");
@@ -781,6 +780,7 @@ export default class Agents extends View {
       .on_mouse_down("right", this.rowMenu(ctx, p.tab, p.pane, p.terminal))
       .child(hovered && p.terminal ? div().size(16).flex_none() : pic)
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(firstLine))
+      .when(Boolean(badge), (el) => el.child(this.badgePill(t, `badge-${key}`, badge)))
       .child(div().w(14).flex_none())
       .when(hovered && Boolean(p.terminal), (el) => el.child(
         div().absolute().left(6).top(0).bottom(0).w(20).flex().items_center()
@@ -1000,7 +1000,8 @@ export default class Agents extends View {
     // Terminals only: a mod pane (a chat, a viewer) is not a row of its own.
     for (const pane of allPanes) if (pane.terminal) paneCount.set(pane.tab, (paneCount.get(pane.tab) ?? 0) + 1);
     const multi = new Set([...paneCount].filter(([, n]) => n > 1).map(([tab]) => tab));
-    const ctx = { terminalByAddress, tabByID, spaceOfTab, multi, focusedPane: focused()?.pane ?? null };
+    const gitFor = p => p?.cwd && this.sp.git[JSON.stringify([p.terminal?.includes("/") ? p.terminal.split("/")[0] : null, p.cwd])];
+    const ctx = { terminalByAddress, tabByID, spaceOfTab, gitFor, multi, focusedPane: focused()?.pane ?? null };
     assignColors();
     this.migratePins(all);
     const shown = focused()?.agent;
@@ -1099,7 +1100,7 @@ export default class Agents extends View {
       const named = Boolean(tab?.name) && !grouped;
       const lead = named || !title ? firstLine : title;
       const other = lead === firstLine ? title : firstLine;
-      const pr = jsonLabel(terminal, SESSION)?.pr;
+      const badge = badgeFor(terminal, ctx.gitFor(pane));
       const hovered = this.hovered === hk;
       const forced = subs.some((s) => kidStatus(s.t, this.listed) === "blocked");
       return h_flex()
@@ -1138,7 +1139,7 @@ export default class Agents extends View {
             .items_center()
             .child(div().flex_1().min_w(0).truncate().text_color(idle || snooze ? t.muted : t.foreground)
               .child(snooze ? `${until(snooze.until, now)} · ${lead}` : lead))
-            .when(typeof pr?.n === "number", (el) => el.child(this.prPill(t, `pr-${hk}`, pr))),
+            .when(Boolean(badge), (el) => el.child(this.badgePill(t, `badge-${hk}`, badge))),
         )
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(hovered, el => el.child(
