@@ -22,6 +22,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, machines, spaces, exec, run, theme, shared, setShared, openOverlay, closeOverlay, props, window, home, layout, updates } from "herdr";
+import { PARSE, bucketWindows, cap, mainWindows, toMs, win, windowsOf } from "./parse.js";
 
 const STORE = "shepherd.quota";
 const ACCOUNTS = "shepherd.quota.accounts"; // every account and its users, for other mods to show
@@ -128,9 +129,7 @@ const PROVIDERS = {
 };
 const ORDER = Object.keys(PROVIDERS);
 
-const HOUR = 3600 * 1000;
 const REFRESH = "shepherd.quota.refresh"; // the window asks the foot to ask again
-const SPAN = { five_hour: 5 * HOUR, seven_day: 7 * 24 * HOUR, day: 24 * HOUR };
 
 // The foot's buttons, as in jotyy/herdr-ovis-studio: Machines opens Herdr's shipped
 // machine-add mod.
@@ -162,78 +161,7 @@ function jsonLabel(terminal, key) {
   }
 }
 
-// Seconds, milliseconds or an ISO date: milliseconds, or null.
-function toMs(value) {
-  if (typeof value === "number") return value < 1e12 ? value * 1000 : value;
-  if (typeof value === "string") {
-    const ms = Date.parse(value);
-    return Number.isNaN(ms) ? null : ms;
-  }
-  return null;
-}
-
-const win = (used, resets) => (typeof used === "number" ? { used, resets: toMs(resets) } : null);
-const cap = (s) => s.replace(/^\w/, (c) => c.toUpperCase());
-// A model's own weekly limit by its model's name ("Fable", or whichever comes next): the
-// limit's scope (a name, or an object naming it), else its kind ("seven_day_opus": "Opus").
-function modelName(kind, scope) {
-  const named = typeof scope === "string" ? scope
-    : scope && typeof scope === "object" ? scope.display_name ?? scope.name ?? scope.model ?? scope.model_family ?? Object.values(scope).find((v) => typeof v === "string")
-    : null;
-  if (typeof named === "string" && named.trim()) return cap(named.trim().replace(/^claude[-_ ]/i, "").replace(/[-_]/g, " "));
-  return cap(kind.replace(/^(weekly|seven_day)_/, ""));
-}
 const accountKey = (provider, account, machine) => `${provider}:${account?.id || account?.email || `@${machine}`}`;
-
-// A month-long window's length, from when it resets back to the same day a month before.
-function monthSpan(resets) {
-  if (!resets) return 30 * SPAN.day;
-  const start = new Date(resets);
-  start.setUTCMonth(start.getUTCMonth() - 1);
-  return resets - start.getTime();
-}
-
-// Every account keeps its limits as a list of windows:
-//   {id, label (in a card), short (in the foot, when shown there), used %, resets ms, span ms}
-// The first two with a `short` are the foot's line.
-const windowOf = (id, label, short, w, span) => ({ id, label, short, span, used: w?.used ?? null, resets: w?.resets ?? null });
-
-// Claude and Codex: 5h and 7d (shown even when unknown), then each model's own weekly limit.
-const mainWindows = (five, seven, models = []) => [
-  windowOf("5h", "5h", "5h", five, SPAN.five_hour),
-  windowOf("7d", "7d", "7d", seven, SPAN.seven_day),
-  ...models.map((m) => windowOf(m.label, m.label, null, m, SPAN.seven_day)),
-];
-
-// An entry saved before windows were a list.
-const windowsOf = (e) => (Array.isArray(e.windows) ? e.windows : mainWindows(e.five_hour, e.seven_day, e.models));
-
-// Antigravity's buckets ("gemini-weekly", "3p-weekly", a "5h" one on paid tiers...): named
-// by the group they cover (Gemini, 3P for Claude and GPT), with their period when a group
-// has more than one. Gemini's come first, shortest period first: most work draws on them.
-const PERIOD = { "5h": 5 * HOUR, five_hour: 5 * HOUR, daily: SPAN.day, weekly: SPAN.seven_day, monthly: 30 * SPAN.day };
-const periodShort = (span) => (span === SPAN.seven_day ? "7d" : span === SPAN.day ? "1d" : span === 30 * SPAN.day ? "Mo" : span ? `${Math.round(span / HOUR)}h` : "");
-function bucketWindows(list) {
-  const rows = list.map((w) => {
-    const id = String(w.id ?? "");
-    const period = String(w.window ?? id.match(/[-_](weekly|daily|monthly|\d+h)$/i)?.[1] ?? "").toLowerCase();
-    const span = PERIOD[period] ?? (/^(\d+)h$/.test(period) ? Number(period.slice(0, -1)) * HOUR : null);
-    const base = id.replace(/[-_](weekly|daily|monthly|\d+h)$/i, "") || id;
-    const group = base.length <= 3 ? base.toUpperCase() : cap(base.replace(/[-_]/g, " "));
-    return { id, group, span, w };
-  });
-  const many = (g) => rows.filter((r) => r.group === g).length > 1;
-  const gemini = (r) => (/gemini/i.test(r.id) ? 0 : 1);
-  return rows
-    .sort((a, b) => gemini(a) - gemini(b) || (a.span ?? Infinity) - (b.span ?? Infinity))
-    .map((r) => {
-      const label = many(r.group) ? `${r.group} ${periodShort(r.span)}` : r.group;
-      // In the foot: the periods of a group that has several, else the groups.
-      const short = many(r.group) ? (gemini(r) === 0 || !rows.some((x) => gemini(x) === 0) ? periodShort(r.span) : null)
-        : r.group.length <= 3 ? r.group : r.group[0];
-      return windowOf(r.id, label, short, win(r.w.used, r.w.resets), r.span);
-    });
-}
 
 // One account's numbers from a `shepherd.quota` label.
 function fromLabel(terminal) {
@@ -252,62 +180,6 @@ function fromLabel(terminal) {
     machines: [machine],
   };
 }
-
-function parseClaude(usage) {
-  const limits = Array.isArray(usage?.limits) ? usage.limits : [];
-  const find = (kind) => limits.find((l) => l.kind === kind && typeof l.percent === "number");
-  const session = find("session"), weekly = find("weekly_all");
-  // Weekly limits of one model (Fable, Opus...) come after the two main windows.
-  const models = limits.filter((l) => /^weekly_/.test(l.kind) && l.kind !== "weekly_all" && typeof l.percent === "number")
-    .map((l) => ({ label: modelName(l.kind, l.scope), ...win(l.percent, l.resets_at) }));
-  if (!limits.length) {
-    for (const [k, v] of Object.entries(usage ?? {})) {
-      if (/^seven_day_./.test(k) && typeof v?.utilization === "number") models.push({ label: modelName(k), ...win(v.utilization, v.resets_at) });
-    }
-  }
-  return mainWindows(
-    session ? win(session.percent, session.resets_at) : win(usage?.five_hour?.utilization, usage?.five_hour?.resets_at),
-    weekly ? win(weekly.percent, weekly.resets_at) : win(usage?.seven_day?.utilization, usage?.seven_day?.resets_at),
-    models,
-  );
-}
-
-function parseCodex(usage) {
-  const out = { five_hour: null, seven_day: null };
-  for (const w of [usage?.rate_limit?.primary_window, usage?.rate_limit?.secondary_window]) {
-    if (typeof w?.used_percent !== "number") continue;
-    const resets = w.reset_at ?? (typeof w.reset_after_seconds === "number" ? Date.now() / 1000 + w.reset_after_seconds : null);
-    out[(w.limit_window_seconds ?? 0) <= 6 * 3600 ? "five_hour" : "seven_day"] = win(w.used_percent, resets);
-  }
-  return mainWindows(out.five_hour, out.seven_day);
-}
-
-// Copilot: each limited allowance (premium requests, and chat and completions on the
-// free plan), all resetting at the start of the month.
-function parseCopilot(usage) {
-  const resets = toMs(usage?.quota_reset_date_utc ?? usage?.quota_reset_date);
-  const names = { premium_interactions: ["Premium", "Mo"], chat: ["Chat", null], completions: ["Completions", null] };
-  return Object.entries(usage?.quota_snapshots ?? {})
-    .filter(([, q]) => q && !q.unlimited && typeof q.percent_remaining === "number")
-    .sort(([a], [b]) => (b === "premium_interactions") - (a === "premium_interactions"))
-    .map(([id, q]) => {
-      const [label, short] = names[id] ?? [cap(id.replace(/_/g, " ")), null];
-      return windowOf(id, label, short, win(Math.round((100 - q.percent_remaining) * 10) / 10, resets), monthSpan(resets));
-    });
-}
-
-// OpenCode Go: a rolling 5h, a week and a month of the subscription, each as % used.
-function parseOpenCode(usage) {
-  const u = usage?.usage ?? {};
-  const month = win(u.monthly?.percent, u.monthly?.resetsAt);
-  return [
-    windowOf("5h", "5h", "5h", win(u.rolling?.percent, u.rolling?.resetsAt), SPAN.five_hour),
-    windowOf("7d", "7d", "7d", win(u.weekly?.percent, u.weekly?.resetsAt), SPAN.seven_day),
-    windowOf("month", "Month", "Mo", month, monthSpan(month?.resets)),
-  ];
-}
-
-const PARSE = { claude: parseClaude, codex: parseCodex, copilot: parseCopilot, opencode: parseOpenCode };
 
 // Every account, newest numbers first. A window past its reset starts again unused.
 function entries(now) {

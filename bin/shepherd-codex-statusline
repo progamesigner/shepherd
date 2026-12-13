@@ -8,7 +8,8 @@ so Shepherd shows Codex as it shows Claude Code. Codex's quota stays with the
 shepherd-quota mod, which asks ChatGPT for it.
 
 The footer shows what `tui.status_line` listed before: project, branch and its
-committed changes, service tier, model and reasoning, context used, the 5h and weekly limits.
+committed changes, service tier, model and reasoning, context used, then each limit
+Codex reports (5h, weekly), named by its length.
 
 Setup (install.sh does this):
   [mcp_servers.shepherd-statusline]
@@ -108,6 +109,16 @@ def left(window):
     return None if not isinstance(used, (int, float)) else max(0, round(100 - used))
 
 
+def length(window):
+    """A window's name by its length: Codex may report the week alone, as its primary limit."""
+    minutes = window.get("window_minutes")
+    if not isinstance(minutes, (int, float)) or minutes <= 0:
+        return None
+    if minutes == 7 * 24 * 60:
+        return "weekly"
+    return f"{round(minutes / 1440)}d" if minutes >= 1440 and minutes % 1440 == 0 else f"{round(minutes / 60)}h"
+
+
 def render(state):
     thread = state.get("thread") or {}
     model = thread.get("model") or {}
@@ -137,9 +148,10 @@ def render(state):
     text(f"Context {round(used) if isinstance(used, (int, float)) else 0}% used", "status-usage")
     limits = ((state.get("account") or {}).get("rate_limits") or [])
     codex = next((r for r in limits if r.get("limit_id") == "codex"), limits[0] if limits else None)
-    for label, window in (("5h", (codex or {}).get("primary_limit")), ("weekly", (codex or {}).get("secondary_limit"))):
-        n = left(window)
-        if n is not None:
+    windows = [w for w in ((codex or {}).get("primary_limit"), (codex or {}).get("secondary_limit")) if w]
+    for window in sorted(windows, key=lambda w: w.get("window_minutes") or 0):
+        n, label = left(window), length(window)
+        if n is not None and label:
             text(f"{label} {n}% left", "status-limit")
     report(thread)
     return {"type": "row", "props": {"gap": 1, "rowGap": 0, "wrap": "wrap"}, "children": items}
