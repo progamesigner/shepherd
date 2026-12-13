@@ -38,11 +38,12 @@ function monthSpan(resets) {
 // The first two with a `short` are the foot's line.
 const windowOf = (id, label, short, w, span) => ({ id, label, short, span, used: w?.used ?? null, resets: w?.resets ?? null });
 
-// Claude: 5h and 7d (shown even when unknown), then each model's own weekly limit.
+// Claude: 5h and 7d when reported, then each model's own weekly limit. A missing one is left out.
+const known = (w) => typeof w?.used === "number";
 export const mainWindows = (five, seven, models = []) => [
-  windowOf("5h", "5h", "5h", five, SPAN.five_hour),
-  windowOf("7d", "7d", "7d", seven, SPAN.seven_day),
-  ...models.map((m) => windowOf(m.label, m.label, null, m, SPAN.seven_day)),
+  ...(known(five) ? [windowOf("5h", "5h", "5h", five, SPAN.five_hour)] : []),
+  ...(known(seven) ? [windowOf("7d", "7d", "7d", seven, SPAN.seven_day)] : []),
+  ...models.filter(known).map((m) => windowOf(m.label, m.label, null, m, SPAN.seven_day)),
 ];
 
 // An entry saved before windows were a list.
@@ -121,7 +122,8 @@ function parseCopilot(usage) {
     });
 }
 
-// OpenCode Go: a rolling 5h, a week and a month of the subscription, each as % used.
+// OpenCode Go: a rolling 5h, a week and a month of the subscription, each as % used,
+// when reported.
 function parseOpenCode(usage) {
   const u = usage?.usage ?? {};
   const month = win(u.monthly?.percent, u.monthly?.resetsAt);
@@ -129,7 +131,7 @@ function parseOpenCode(usage) {
     windowOf("5h", "5h", "5h", win(u.rolling?.percent, u.rolling?.resetsAt), SPAN.five_hour),
     windowOf("7d", "7d", "7d", win(u.weekly?.percent, u.weekly?.resetsAt), SPAN.seven_day),
     windowOf("month", "Month", "Mo", month, monthSpan(month?.resets)),
-  ];
+  ].filter(known);
 }
 
 export const PARSE = { claude: parseClaude, codex: parseCodex, copilot: parseCopilot, opencode: parseOpenCode };

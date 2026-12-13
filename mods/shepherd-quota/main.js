@@ -430,10 +430,12 @@ export default class Quota extends View {
           .child(div().absolute().left(0).top(0).h_full().w(`${u ?? 0}%`).rounded(2).bg(leftColor(t, u))))
         .child(div().w(30).flex_none().text_right().text_color(leftColor(t, u)).child(u === null ? "–" : `${Math.round(u)}%`));
     };
-    const shown = e.windows.filter((w) => w.short).slice(0, 2);
+    // Windows with a short name first; else (only a model's own limits, say) the first ones.
+    const named = e.windows.filter((w) => w.short);
+    const shown = (named.length ? named : e.windows).slice(0, 2);
     return h_flex().w_full().gap(10).items_center().min_w(0).overflow_hidden()
       .child(providerIcon(t, e.provider, 14))
-      .children(shown.map((w) => mini(`${e.key}-${w.id}`, w.short, w)))
+      .children(shown.map((w) => mini(`${e.key}-${w.id}`, w.short ?? w.label, w)))
       .when(e.provider === "antigravity" && e.windows.length > shown.length, (el) =>
         el.child(div().flex_none().text_size(10).text_color(t.dim).child(`+${e.windows.length - shown.length}`)));
   }
@@ -494,6 +496,7 @@ export default class Quota extends View {
             .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(plan))
             .when(stale, (el) => el.child(div().flex_none().px(4).h(14).flex().items_center().rounded(4).bg(t.blocked + "22").text_size(9.5).text_color(t.blocked).child(ago(e.at, now))))))
         .child(v_flex().flex_1().min_w(0).gap(8)
+          .when(!e.windows.length, (el) => el.child(div().text_size(11).text_color(t.dim).child("No limits reported")))
           .children(windowRows.map((windows) =>
             h_flex().w_full().gap(12)
               .children(windows.map((w) => this.cell(t, `${e.key}-${w.id}`, w, now)))

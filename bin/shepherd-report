@@ -7,7 +7,7 @@
 # terminals on every machine it connects to:
 #
 #   shepherd.session  {"v":1,"model","effort","thinking","fast","ctx","tokens","size","model_id","cache","pr"}
-#   shepherd.quota    {"v":1,"provider":"claude","account","five_hour","seven_day","at"}
+#   shepherd.quota    {"v":1,"provider":"claude","account","five_hour","seven_day","at"} (a window it lacks is left out)
 #                     {"v":1,"provider":"antigravity","source","account","plan","windows":[{"id","used","resets"}],"at"}
 #
 # Claude Code sends `rate_limits`; Antigravity CLI sends `quota` (one bucket per
@@ -72,9 +72,10 @@ quota=$(jq -c --argjson account "$account" '
     def window: if (.used_percentage | type) == "number"
         then {used: .used_percentage, resets: (.resets_at // null)} else null end;
     (.rate_limits // {}) as $r
-    | if ($r.five_hour or $r.seven_day) then
-        {v: 1, provider: "claude", account: $account,
-         five_hour: ($r.five_hour // {} | window), seven_day: ($r.seven_day // {} | window)}
+    | ({five_hour: ($r.five_hour // {} | window), seven_day: ($r.seven_day // {} | window)}
+        | with_entries(select(.value != null))) as $windows
+    | if ($windows | length) > 0 then
+        {v: 1, provider: "claude", account: $account} + $windows
       elif (.quota | type) == "object" and (.product == "antigravity" or .plan_tier) then
         {v: 1, provider: "antigravity",
          account: {id: (.email // null), email: (.email // null)}, plan: (.plan_tier // null),
