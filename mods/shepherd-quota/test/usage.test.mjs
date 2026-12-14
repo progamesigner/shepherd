@@ -15,7 +15,7 @@ export const home = focused, openOverlay = focused, closeOverlay = focused;
 export async function exec(_, args) {
   calls.push(args.at(-1));
   if (fail) throw Error("offline");
-  return { stdout: JSON.stringify({ account: { id: "me" }, usage: {
+  return { stdout: JSON.stringify({ account: { id: "me", tier: "default_claude_max_20x" }, usage: {
     plan_type: "max", five_hour: { utilization: 12, resets_at: Date.now() + 4 * 3600000 },
   } }) };
 }
@@ -63,10 +63,10 @@ test("first click bypasses a fresh label, joins in-flight work and preserves dat
   assert.ok(before.includes("Awaiting update"));
   await Promise.all(tasks);
   render(dialog);
-  assert.ok(lines.includes("Claude Max"));
+  assert.ok(lines.includes("Claude Ultra"));
   assert.ok(lines.includes("88%"));
   assert.ok(!lines.some(s => s.endsWith("% left")));
-  assert.equal(shared("shepherd.quota.accounts")[0].plan, "Claude Max");
+  assert.equal(shared("shepherd.quota.accounts")[0].plan, "Claude Ultra");
   assert.ok(lines.some(s => s.includes("1 awaiting report")));
   fail = true;
   refresh();
@@ -83,7 +83,9 @@ test("plan names follow the provider and keep unfamiliar names intact", () => {
     ["codex", "prolite", "ChatGPT Pro 100"], ["codex", "pro", "ChatGPT Pro 200"],
     ["codex", "promax", "ChatGPT Pro 500"], ["claude", "pro", "Claude Pro"],
     ["codex", "plus", "ChatGPT Plus"], ["codex", "team", "ChatGPT Business"],
-    ["claude", "default_claude_max_5x", "Claude Max 5x"], ["copilot", "individual_pro", "GitHub Copilot Pro+"],
+    ["claude", "default_claude_max_5x", "Claude Max"], ["claude", "default_claude_max_20x", "Claude Ultra"],
+    ["claude", "max", "Claude Max"], ["claude", "ultra", "Claude Ultra"],
+    ["copilot", "individual_pro", "GitHub Copilot Pro+"],
     ["opencode", "go_plus", "OpenCode Go Plus"], ["antigravity", "g1-pro-tier", "Google AI Pro"],
     ["codex", "Future VIP", "Future VIP"], ["codex", null, null],
   ]) assert.equal(parse.planName(provider, raw), expected);

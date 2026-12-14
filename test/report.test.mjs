@@ -39,7 +39,7 @@ test("no label when neither window has a number", () => {
 });
 
 test("Claude reports its configured tier without duplicating it in account details", () => {
-  const q = quotaLabel({ rate_limits: { five_hour: { used_percentage: 2 } } },
+  const q = quotaLabel({ plan_type: "max", rate_limits: { five_hour: { used_percentage: 2 } } },
     { accountUuid: "a", organizationRateLimitTier: "default_claude_max_20x" });
   assert.equal(q.plan, "default_claude_max_20x");
   assert.equal(q.account.id, "a");

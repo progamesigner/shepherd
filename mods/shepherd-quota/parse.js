@@ -144,7 +144,7 @@ const plans = {
     education: "Edu", edu: "Edu", edu_plus: "Edu Plus", edu_pro: "Edu Pro",
   },
   claude: {
-    free: "Free", pro: "Pro", max: "Max", max_5x: "Max 5x", max_20x: "Max 20x",
+    free: "Free", pro: "Pro", max: "Max", max_5x: "Max", max_20x: "Ultra",
     ultra: "Ultra", team: "Team", enterprise: "Enterprise",
   },
   copilot: {

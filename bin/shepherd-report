@@ -75,7 +75,9 @@ quota=$(jq -c --argjson account "$account" '
     | ({five_hour: ($r.five_hour // {} | window), seven_day: ($r.seven_day // {} | window)}
         | with_entries(select(.value != null))) as $windows
     | if ($windows | length) > 0 then
-        {v: 1, provider: "claude", account: ($account | del(.tier)), plan: (.plan_type // $account.tier)} + $windows
+        {v: 1, provider: "claude", account: ($account | del(.tier)),
+         plan: (if .plan_type == "max" and $account.tier == "default_claude_max_20x"
+                then $account.tier else .plan_type // $account.tier end)} + $windows
       elif (.quota | type) == "object" and (.product == "antigravity" or .plan_tier) then
         {v: 1, provider: "antigravity",
          account: {id: (.email // null), email: (.email // null)}, plan: (.plan_tier // null),

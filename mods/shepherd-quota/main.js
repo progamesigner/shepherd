@@ -402,11 +402,13 @@ export default class Quota extends View {
             : out.account ?? {};
           const plan = provider === "copilot" ? out.usage.copilot_plan
             : out.usage.plan_type ?? out.usage.plan?.name ?? out.usage.plan ?? account.tier;
+          // Ultra can still report the Max family with the legacy 20x tier.
+          const ultra = provider === "claude" && plan === "max" && account.tier === "default_claude_max_20x";
           const e = {
             key: accountKey(provider, account, m),
             provider,
             account,
-            plan: typeof plan === "string" ? plan : null,
+            plan: ultra ? account.tier : typeof plan === "string" ? plan : null,
             windows,
             at: Date.now(),
             source: "usage endpoint",
