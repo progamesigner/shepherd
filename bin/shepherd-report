@@ -38,7 +38,7 @@ conf=${CLAUDE_CONFIG_DIR:+$CLAUDE_CONFIG_DIR/.claude.json}
 conf=${conf:-$HOME/.claude.json}
 account_cache=$cache/account-$(printf '%s' "$conf" | cksum | cut -d' ' -f1).json
 if [ ! -s "$account_cache" ] || [ -n "$(find "$account_cache" -mmin +10 2>/dev/null)" ]; then
-    if jq -c '.oauthAccount // {} | {id: .accountUuid, email: .emailAddress, org: .organizationName}' \
+    if jq -c '.oauthAccount // {} | {id: .accountUuid, email: .emailAddress, org: .organizationName, tier: .organizationRateLimitTier}' \
         "$conf" > "$account_cache.$$" 2>/dev/null; then
         mv "$account_cache.$$" "$account_cache"
     else
@@ -75,7 +75,7 @@ quota=$(jq -c --argjson account "$account" '
     | ({five_hour: ($r.five_hour // {} | window), seven_day: ($r.seven_day // {} | window)}
         | with_entries(select(.value != null))) as $windows
     | if ($windows | length) > 0 then
-        {v: 1, provider: "claude", account: $account} + $windows
+        {v: 1, provider: "claude", account: ($account | del(.tier)), plan: (.plan_type // $account.tier)} + $windows
       elif (.quota | type) == "object" and (.product == "antigravity" or .plan_tier) then
         {v: 1, provider: "antigravity",
          account: {id: (.email // null), email: (.email // null)}, plan: (.plan_tier // null),

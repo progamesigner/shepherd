@@ -10,8 +10,9 @@ import { fileURLToPath } from "node:url";
 const BIN = fileURLToPath(new URL("../bin/shepherd-report", import.meta.url));
 
 // The shepherd.quota label shepherd-report writes for one status line, through a stand-in hc.
-function quotaLabel(line) {
+function quotaLabel(line, oauthAccount) {
   const dir = mkdtempSync(join(tmpdir(), "shepherd-report-"));
+  if (oauthAccount) writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount }));
   writeFileSync(join(dir, "hc"), `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done > "${dir}/labels"\n`);
   chmodSync(join(dir, "hc"), 0o755);
   const env = { PATH: `${dir}:${process.env.PATH}`, HOME: dir, XDG_CACHE_HOME: join(dir, "cache"), HC_TERMINAL_ID: "t0" };
@@ -35,4 +36,12 @@ test("both windows are written when both are reported", () => {
 
 test("no label when neither window has a number", () => {
   assert.equal(quotaLabel({ rate_limits: { five_hour: {}, seven_day: null } }), null);
+});
+
+test("Claude reports its configured tier without duplicating it in account details", () => {
+  const q = quotaLabel({ rate_limits: { five_hour: { used_percentage: 2 } } },
+    { accountUuid: "a", organizationRateLimitTier: "default_claude_max_20x" });
+  assert.equal(q.plan, "default_claude_max_20x");
+  assert.equal(q.account.id, "a");
+  assert.ok(!("tier" in q.account));
 });

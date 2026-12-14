@@ -135,3 +135,35 @@ function parseOpenCode(usage) {
 }
 
 export const PARSE = { claude: parseClaude, codex: parseCodex, copilot: parseCopilot, opencode: parseOpenCode };
+
+// The same tier code can mean different subscriptions across providers.
+const plans = {
+  codex: {
+    free: "Free", go: "Go", plus: "Plus", prolite: "Pro 100", pro: "Pro 200", promax: "Pro 500",
+    team: "Business", business: "Business", enterprise: "Enterprise", ent26: "Enterprise",
+    education: "Edu", edu: "Edu", edu_plus: "Edu Plus", edu_pro: "Edu Pro",
+  },
+  claude: {
+    free: "Free", pro: "Pro", max: "Max", max_5x: "Max 5x", max_20x: "Max 20x",
+    ultra: "Ultra", team: "Team", enterprise: "Enterprise",
+  },
+  copilot: {
+    free: "Free", individual: "Pro", pro: "Pro", individual_pro: "Pro+", pro_plus: "Pro+",
+    "pro+": "Pro+", business: "Business", enterprise: "Enterprise", student: "Student",
+  },
+  opencode: { go: "Go", go_plus: "Go Plus" },
+  antigravity: {
+    pro: "Pro", ultra: "Ultra", plus: "Plus", g1_pro_tier: "Pro", g1_ultra_tier: "Ultra",
+    g1_plus_tier: "Plus",
+  },
+};
+const product = { codex: "ChatGPT", claude: "Claude", copilot: "GitHub Copilot", opencode: "OpenCode", antigravity: "Google AI" };
+
+export function planName(provider, raw) {
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  let key = raw.trim().toLowerCase().replace(/[- ]+/g, "_");
+  if (provider === "claude") key = key.replace(/^default_claude_/, "");
+  if (provider === "copilot") key = key.replace(/^copilot_/, "");
+  const tier = plans[provider]?.[key];
+  return typeof tier === "string" ? product[provider] + " " + tier : raw.trim();
+}

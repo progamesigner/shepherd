@@ -1,0 +1,118 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { registerHooks } from "node:module";
+import * as parse from "../parse.js";
+
+// Render the real mod with a tiny host that records text, button clicks and requests.
+const data = new Map(), clicks = new Map(), calls = [], tasks = [];
+let all = false, fail = false, lines = [], programs = [];
+export class View {}
+export const props = () => ({ all }), window = () => true, theme = () => ({});
+export const shared = k => data.get(k), setShared = (k, v) => data.set(k, v);
+export const agents = () => programs, terminals = agents, panes = () => [], machines = panes, spaces = panes;
+export const focused = () => null, layout = focused, updates = focused, run = focused;
+export const home = focused, openOverlay = focused, closeOverlay = focused;
+export async function exec(_, args) {
+  calls.push(args.at(-1));
+  if (fail) throw Error("offline");
+  return { stdout: JSON.stringify({ account: { id: "me" }, usage: {
+    plan_type: "max", five_hour: { utilization: 12, resets_at: Date.now() + 4 * 3600000 },
+  } }) };
+}
+export function div() {
+  let id;
+  const el = new Proxy({}, { get: (_, key) => (...args) => {
+    if (key === "id") id = args[0];
+    if (key === "on_click") clicks.set(id, args[0]);
+    if (key === "child" && typeof args[0] === "string") lines.push(args[0]);
+    if (key === "when" && args[0]) args[1](el);
+    return el;
+  } });
+  return el;
+}
+export const h_flex = div, v_flex = div, svg = div, image = div;
+const hooks = registerHooks({ resolve(name, context, next) {
+  return ["herdr", "gpui-kit", "gpui-base"].includes(name)
+    ? { url: import.meta.url, shortCircuit: true } : next(name, context);
+} });
+const cx = { timer: { every() {} }, focus_handle: () => ({ focus() {} }), notify() {}, spawn: fn => tasks.push(fn(cx)) };
+const ready = import("../main.js");
+
+test("first click bypasses a fresh label, joins in-flight work and preserves data on error", async () => {
+  const { default: Quota } = await ready;
+  hooks.deregister();
+  const foot = new Quota(), dialog = new Quota();
+  const render = view => { all = view === dialog; lines = []; view.render(cx); };
+  programs = [{ address: "t1", app: "claude", labels: { "shepherd.quota": JSON.stringify({
+    provider: "claude", account: { id: "me" }, at: Date.now() - 1000, five_hour: { used: 52, resets: Date.now() - 500 },
+  }) } }, { address: "t2", app: "agy" }];
+  foot.init({}, cx);
+  render(foot);
+  all = true;
+  dialog.init({}, cx);
+  render(dialog);
+  assert.deepEqual(calls, []);
+  const before = lines.slice();
+  const refresh = () => { render(dialog); clicks.get("usage-refresh")({}, cx); render(foot); };
+  refresh();
+  assert.deepEqual(calls, ["claude"]);
+  render(dialog);
+  assert.ok(lines.includes("Refreshing 0 of 1…"));
+  refresh();
+  assert.deepEqual(calls, ["claude"]);
+  assert.ok(before.includes("Awaiting update"));
+  await Promise.all(tasks);
+  render(dialog);
+  assert.ok(lines.includes("Claude Max"));
+  assert.ok(lines.includes("88%"));
+  assert.ok(!lines.some(s => s.endsWith("% left")));
+  assert.equal(shared("shepherd.quota.accounts")[0].plan, "Claude Max");
+  assert.ok(lines.some(s => s.includes("1 awaiting report")));
+  fail = true;
+  refresh();
+  await Promise.all(tasks);
+  render(dialog);
+  assert.deepEqual(calls, ["claude", "claude"]);
+  assert.ok(lines.includes("88%"));
+  assert.ok(lines.some(s => s.includes("1 failed")));
+  assert.ok(shared("shepherd.quota.status").failures[0].includes("offline"));
+});
+
+test("plan names follow the provider and keep unfamiliar names intact", () => {
+  for (const [provider, raw, expected] of [
+    ["codex", "prolite", "ChatGPT Pro 100"], ["codex", "pro", "ChatGPT Pro 200"],
+    ["codex", "promax", "ChatGPT Pro 500"], ["claude", "pro", "Claude Pro"],
+    ["codex", "plus", "ChatGPT Plus"], ["codex", "team", "ChatGPT Business"],
+    ["claude", "default_claude_max_5x", "Claude Max 5x"], ["copilot", "individual_pro", "GitHub Copilot Pro+"],
+    ["opencode", "go_plus", "OpenCode Go Plus"], ["antigravity", "g1-pro-tier", "Google AI Pro"],
+    ["codex", "Future VIP", "Future VIP"], ["codex", null, null],
+  ]) assert.equal(parse.planName(provider, raw), expected);
+});
+
+test("only fresh risks show a warning and it opens the compact details", async () => {
+  const { default: Quota } = await ready;
+  all = true;
+  data.clear();
+  programs = [];
+  const dialog = new Quota();
+  dialog.init({}, cx);
+  const now = Date.now();
+  const entry = { key: "codex:a", provider: "codex", plan: "plus", account: { email: "a@example.org", org: "Lab" },
+    machines: ["linux"], at: now, windows: [{ id: "5h", label: "5h", used: 95, span: 18000000, resets: now + 3600000 }] };
+  const render = () => {
+    lines = [];
+    clicks.clear();
+    setShared("shepherd.quota", { [entry.key]: entry });
+    dialog.render(cx);
+  };
+  render();
+  assert.ok(lines.includes("5h 5% left"));
+  clicks.get("usage-warning")({}, cx);
+  render();
+  for (const field of ["Organization", "Lab", "Machines", "linux", "Source"]) assert.ok(lines.includes(field));
+  for (const field of ["Account", "Pace", "App"]) assert.ok(!lines.includes(field));
+  entry.at -= 31 * 60000;
+  render();
+  assert.ok(!clicks.has("usage-warning"));
+  assert.ok(lines.includes("1 account · 1 stale"));
+});

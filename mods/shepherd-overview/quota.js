@@ -21,8 +21,6 @@ export const ink = left => left === null ? null : left < 20 ? CLASH : NEUTRAL;
 // What an account has least of, in percent left; null when nothing is known.
 export const least = a => a.windows.reduce((m, w) => w.left === null ? m : Math.min(m ?? 101, w.left), null);
 
-const cap = s => s.replace(/^\w/, c => c.toUpperCase());
-
 function inTime(ms, now) {
   if (!ms) return "";
   const m = Math.max(0, Math.round((ms - now) / 60000));
@@ -76,7 +74,7 @@ export function quotaRail(o, list, desks, top = null) {
       .child(h_flex().gap(7).items_center()
         .child(badge(a, 18))
         .child(v_flex().min_w(0)
-          .child(div().truncate().text_size(12).font_semibold().child(a.name + (a.plan && !a.plan.startsWith(a.name) ? " · " + cap(a.plan) : "")))
+          .child(div().truncate().text_size(12).font_semibold().child(a.plan || a.name))
           .child(div().truncate().text_size(10.5).text_color(t.muted).child(a.who)))
         .child(div().flex_1())
         .child(h_flex().flex_none().items_center().children(users.slice(0, 4).map((d, i) =>

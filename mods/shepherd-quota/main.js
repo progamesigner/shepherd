@@ -2,7 +2,7 @@
 // without quota shows only its icon; a plain terminal, or nothing focused, only the
 // terminal icon), then Settings, Machines (add a machine) and Commands (the palette).
 // Clicking the quota opens the Usage dialog: every account as a row of its windows, with
-// resets and pace, filtered by provider and sorted by what runs out first. A click beside
+// resets and pace, filtered by provider and sorted by urgency. A click beside
 // it or Esc closes it.
 //
 // Where the numbers come from, newest first per account:
@@ -22,7 +22,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, machines, spaces, exec, run, theme, shared, setShared, openOverlay, closeOverlay, props, window, home, layout, updates } from "herdr";
-import { PARSE, bucketWindows, cap, mainWindows, toMs, win, windowsOf } from "./parse.js";
+import { PARSE, bucketWindows, planName, mainWindows, toMs, win, windowsOf } from "./parse.js";
 
 const STORE = "shepherd.quota";
 const ACCOUNTS = "shepherd.quota.accounts"; // every account and its users, for other mods to show
@@ -46,7 +46,7 @@ claude)
     token=$(security find-generic-password -s 'Claude Code-credentials' -w 2>/dev/null | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)
   fi
   [ -n "$token" ] || fail "no Claude Code login"
-  account=$(jq -c '.oauthAccount // {} | {id: .accountUuid, email: .emailAddress, org: .organizationName}' "$conf" 2>/dev/null) || account='{}'
+  account=$(jq -c '.oauthAccount // {} | {id: .accountUuid, email: .emailAddress, org: .organizationName, tier: .organizationRateLimitTier}' "$conf" 2>/dev/null) || account='{}'
   body=$(printf 'Authorization: Bearer %s\\n' "$token" | curl -fsS -m 15 -H @- -H 'anthropic-beta: oauth-2025-04-20' -H 'Accept: application/json' https://api.anthropic.com/api/oauth/usage 2>&1) || fail "$body"
   ;;
 codex)
@@ -122,14 +122,15 @@ const PROVIDERS = {
   claude: { name: "Claude", app: "Claude Code", fallback: true, is: runs(/^claude([- ]code)?$/i) },
   codex: { name: "Codex", app: "Codex", fallback: true, is: runs(/^codex$/i) },
   copilot: { name: "Copilot", app: "GitHub Copilot", fallback: true, is: runs(/copilot/i) },
-  opencode: { name: "OpenCode Go", app: "OpenCode", fallback: true, is: runs(/^open ?code$/i) },
+  opencode: { name: "OpenCode", app: "OpenCode", fallback: true, is: runs(/^open ?code$/i) },
   // Only shepherd-report brings its quota: from its language server while agy runs,
   // else from its status line.
   antigravity: { name: "Antigravity", app: "Antigravity CLI", fallback: false, is: runs(/antigravity|^agy$/i) },
 };
 const ORDER = Object.keys(PROVIDERS);
 
-const REFRESH = "shepherd.quota.refresh"; // the window asks the foot to ask again
+const REFRESH = "shepherd.quota.refresh";
+const STATUS = "shepherd.quota.status";
 
 // The foot's buttons, as in jotyy/herdr-ovis-studio: Machines opens Herdr's shipped
 // machine-add mod.
@@ -194,7 +195,7 @@ function entries(now) {
   for (const e of Object.values(shared(STORE) ?? {})) add(e);
   for (const t of terminals()) add(fromLabel(t));
   for (const e of byKey.values()) {
-    e.windows = windowsOf(e).map((w) => (w.resets && w.resets <= now ? { ...w, used: 0, resets: null, rolled: true } : w));
+    e.windows = windowsOf(e).map((w) => (w.resets && w.resets <= now ? { ...w, used: null, resets: null, rolled: true } : w));
   }
   const rank = (p) => (ORDER.includes(p) ? ORDER.indexOf(p) : ORDER.length);
   return [...byKey.values()].sort((a, b) => (a.provider === b.provider ? b.at - a.at : rank(a.provider) - rank(b.provider)));
@@ -326,7 +327,7 @@ function publish() {
     users.get(key)?.push(a.address);
   }
   const out = list.map((e) => ({
-    key: e.key, provider: e.provider, name: PROVIDERS[e.provider]?.name ?? e.provider, plan: e.plan, who: who(e), at: e.at,
+    key: e.key, provider: e.provider, name: PROVIDERS[e.provider]?.name ?? e.provider, plan: planName(e.provider, e.plan), who: who(e), at: e.at,
     score: urgency(e, now)?.score ?? 101, users: users.get(e.key),
     windows: e.windows.map((w) => ({ label: w.label, left: left(w), resets: w.resets, span: w.span, out: runsOut(e.key, w, e.at, now) })),
   })).sort((a, b) => a.score - b.score);
@@ -350,6 +351,7 @@ export default class Quota extends View {
       cx.timer.every(60000, (cx) => cx.notify()); // ages and resets move on their own
       return;
     }
+    this.asked = shared(REFRESH);
     this.polled = new Map(); // "machine|provider" -> when it may be asked again
     this.busy = new Set();
     this.errors = new Map(); // "machine|provider" -> why its fallback failed last
@@ -361,8 +363,8 @@ export default class Quota extends View {
     });
   }
 
-  // Asks a machine's own login for numbers no label brought recently.
-  fallback(cx) {
+  // Manual requests join pending work but skip both freshness checks.
+  fallback(cx, manual = false) {
     if (!window()) return; // `herdr-app check` renders without a window.
     const now = Date.now();
     const fresh = new Set();
@@ -370,15 +372,21 @@ export default class Quota extends View {
       const e = fromLabel(t);
       if (e && now - e.at < FRESH_MS) fresh.add(`${machineOf(t.address)}|${e.provider}`);
     }
-    const wanted = new Set();
+    const wanted = new Set(), reporting = new Set();
     for (const a of running()) {
       for (const [p, def] of Object.entries(PROVIDERS)) {
         const job = `${machineOf(a.address)}|${p}`;
-        if (def.fallback && def.is(a) && !fresh.has(job)) wanted.add(job);
+        if (!def.is(a)) continue;
+        if (!def.fallback) reporting.add(job);
+        else if (manual || !fresh.has(job)) wanted.add(job);
       }
     }
+    if (manual) {
+      this.refresh = { pending: new Set(wanted), updated: 0, waiting: reporting.size, failures: [] };
+      this.progress();
+    }
     for (const job of wanted) {
-      if ((this.polled.get(job) ?? 0) > now || this.busy.has(job)) continue;
+      if ((!manual && (this.polled.get(job) ?? 0) > now) || this.busy.has(job)) continue;
       this.busy.add(job);
       const [m, provider] = job.split("|");
       cx.spawn(async (cx) => {
@@ -392,14 +400,13 @@ export default class Quota extends View {
           const account = provider === "codex" ? { ...out.account, email: out.usage.email ?? null }
             : provider === "copilot" ? { id: out.usage.login ?? null, name: out.usage.login ?? null }
             : out.account ?? {};
-          const plan = provider === "copilot" ? (out.usage.copilot_plan ? `Copilot ${cap(out.usage.copilot_plan)}` : null)
-            : provider === "opencode" ? "OpenCode Go"
-            : out.usage.plan_type ?? null;
+          const plan = provider === "copilot" ? out.usage.copilot_plan
+            : out.usage.plan_type ?? out.usage.plan?.name ?? out.usage.plan ?? account.tier;
           const e = {
             key: accountKey(provider, account, m),
             provider,
             account,
-            plan,
+            plan: typeof plan === "string" ? plan : null,
             windows,
             at: Date.now(),
             source: "usage endpoint",
@@ -413,10 +420,26 @@ export default class Quota extends View {
         } finally {
           this.polled.set(job, Date.now() + (ok ? POLL_MS : RETRY_MS));
           this.busy.delete(job);
+          if (this.refresh?.pending.delete(job)) {
+            if (ok) this.refresh.updated++;
+            else this.refresh.failures.push(this.errors.get(job));
+            this.progress();
+          }
+          if (ok) publish();
           cx.notify();
         }
       });
     }
+  }
+
+  progress() {
+    const { pending, updated, waiting, failures } = this.refresh;
+    const done = updated + failures.length;
+    const message = pending.size ? `Refreshing ${done} of ${done + pending.size}…`
+      : [updated && `${updated} updated`, failures.length && `${failures.length} failed`,
+        waiting && `${waiting} awaiting report`].filter(Boolean).join(" · ") || "No active providers";
+    setShared(STATUS, { at: Date.now(), busy: pending.size > 0, message, failures: [...failures] });
+    if (!pending.size) this.refresh = null;
   }
 
   // The foot's one line: icon, then what each window has left as a short bar.
@@ -454,10 +477,10 @@ export default class Quota extends View {
     const d = paceDelta(w, now);
     const early = d !== null && d > 10;
     return v_flex().id(id).flex_1().min_w(0).gap(3)
-      .tooltip(u === null ? `${w.label}: no data` : `${w.label}: ${Math.round(u)}% left${resets ? ` · resets in ${resets}` : w.rolled ? " · window reset" : ""}${mark !== null ? ` · ${Math.round(mark * 100)}% of the window's time left` : ""}${d !== null ? ` · ${pace(w, w.span, now)}` : ""}`)
+      .tooltip(w.rolled ? "Window reset · awaiting update" : u === null ? `${w.label}: no data` : `${w.label}: ${Math.round(u)}% left${resets ? ` · resets in ${resets}` : w.rolled ? " · window reset" : ""}${mark !== null ? ` · ${Math.round(mark * 100)}% of the window's time left` : ""}${d !== null ? ` · ${pace(w, w.span, now)}` : ""}`)
       .child(h_flex().gap(4).items_center().text_size(10.5)
         .child(div().flex_none().font_medium().text_color(t.muted).child(w.label))
-        .child(div().flex_1().min_w(0).truncate().text_right().text_color(t.dim).child(resets ? `↻ ${resets}` : "")))
+        .child(div().flex_1().min_w(0).truncate().text_right().text_color(t.dim).child(w.rolled ? "Awaiting update" : resets ? `↻ ${resets}` : "")))
       .child(h_flex().gap(6).items_center()
         .child(div().relative().flex_1().min_w(0).h(6).rounded(3).bg(t.border)
           .child(div().h_full().w(`${u ?? 0}%`).rounded(3).bg(leftColor(t, u)))
@@ -471,14 +494,14 @@ export default class Quota extends View {
     const stale = now - e.at > STALE_MS;
     const open = this.expanded.has(e.key);
     const name = e.account?.email || e.account?.name || who(e);
-    const plan = e.plan ? cap(e.plan) : PROVIDERS[e.provider]?.name ?? e.provider;
+    const plan = planName(e.provider, e.plan) ?? PROVIDERS[e.provider]?.name ?? e.provider;
+    const org = e.account?.org;
     const where = (e.machines ?? []).map((m) => m || "this computer").join(", ");
     const windowRows = [];
     for (let i = 0; i < e.windows.length; i += 2) {
       windowRows.push(e.windows.slice(i, i + 2));
     }
-    const paces = e.windows.map((w) => [w.label, pace(w, w.span, now)]).filter(([, p]) => p);
-    const fact = (label, value) => h_flex().gap(8).text_size(11).child(div().w(64).flex_none().text_color(t.dim).child(label)).child(div().flex_1().min_w(0).text_color(t.muted).child(value));
+    const fact = (label, value) => h_flex().gap(8).text_size(11).child(div().w(80).flex_none().text_color(t.dim).child(label)).child(div().flex_1().min_w(0).text_color(t.muted).child(value));
     return v_flex().id(`acct-${e.key}`).flex_none().rounded(8).px(10).py(8).gap(8)
       .when(open, (el) => el.bg(t.raised ?? t.hover))
       .hover((s) => s.bg(t.hover))
@@ -490,11 +513,11 @@ export default class Quota extends View {
       })
       .child(h_flex().gap(12).items_start().min_w(0)
         .child(div().size(28).flex_none().rounded(7).bg(t.hover).flex().items_center().justify_center().child(providerIcon(t, e.provider, 16)))
-        .child(v_flex().w(170).flex_none().min_w(0).gap(1)
-          .child(div().min_w(0).truncate().text_size(12.5).font_medium().text_color(stale ? t.muted : t.foreground).child(name))
-          .child(h_flex().gap(5).items_center().min_w(0)
-            .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child(plan))
-            .when(stale, (el) => el.child(div().flex_none().px(4).h(14).flex().items_center().rounded(4).bg(t.blocked + "22").text_size(9.5).text_color(t.blocked).child(ago(e.at, now))))))
+        .child(v_flex().w(190).flex_none().min_w(0).gap(1).tooltip(`${plan} · ${name}`)
+          .child(div().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(plan))
+          .child(h_flex().gap(6).items_center().min_w(0)
+            .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.muted).child(name))
+            .child(div().flex_none().text_size(10.5).text_color(stale ? t.blocked : t.dim).child(ago(e.at, now)))))
         .child(v_flex().flex_1().min_w(0).gap(8)
           .when(!e.windows.length, (el) => el.child(div().text_size(11).text_color(t.dim).child("No limits reported")))
           .children(windowRows.map((windows) =>
@@ -502,11 +525,9 @@ export default class Quota extends View {
               .children(windows.map((w) => this.cell(t, `${e.key}-${w.id}`, w, now)))
               .when(windows.length === 1, (row) => row.child(div().flex_1().min_w(0)))))))
       .when(open, (el) => el.child(v_flex().pl(40).gap(3)
-        .child(fact("Account", [e.account?.email, e.account?.org, e.account?.name].filter(Boolean).filter((v, i, a) => a.indexOf(v) === i).join(" · ") || "—"))
-        .child(fact("App", PROVIDERS[e.provider]?.app ?? e.provider))
+        .when(Boolean(org && org !== name), (el) => el.child(fact("Organization", org)))
         .child(fact("Machines", where || "—"))
-        .child(fact("Source", `${e.source ?? "—"} · updated ${ago(e.at, now)}`))
-        .when(paces.length > 0, (el) => el.child(fact("Pace", paces.map(([id, p]) => `${id} ${p}`).join(" · "))))));
+        .child(fact("Source", e.source === "usage endpoint" ? "Usage API" : e.source ?? "—"))));
   }
 
   // The Usage dialog: a title bar, filters, the most urgent window, then the accounts.
@@ -516,12 +537,17 @@ export default class Quota extends View {
     for (const e of list) counts.set(e.provider, (counts.get(e.provider) ?? 0) + 1);
     if (this.filter !== "all" && !counts.has(this.filter)) this.filter = "all";
     const shown = list.filter((e) => this.filter === "all" || e.provider === this.filter);
-    const scored = shown.map((e) => ({ e, u: urgency(e, now) }));
-    const rows = this.sort === "urgent"
-      ? scored.sort((a, b) => (a.u?.score ?? Infinity) - (b.u?.score ?? Infinity)).map((x) => x.e)
-      : shown;
-    const top = scored.filter((x) => x.u).sort((a, b) => a.u.score - b.u.score)[0];
-    const newest = list.reduce((m, e) => Math.max(m, e.at), 0);
+    const scored = shown.map((e) => ({ e, u: urgency(e, now) }))
+      .sort((a, b) => (a.u?.score ?? Infinity) - (b.u?.score ?? Infinity));
+    const rows = this.sort === "urgent" ? scored.map(x => x.e) : shown;
+    const top = scored.find(({ e, u }) => u && now - e.at <= STALE_MS
+      && (u.left <= 10 || paceDelta(u.w, now) > 10));
+    const stale = shown.filter(e => now - e.at > STALE_MS).length;
+    const status = shared(STATUS);
+    const recent = status && now - status.at < 60000;
+    const summary = recent ? status.message : [
+      `${shown.length} account${shown.length === 1 ? "" : "s"}`, stale && `${stale} stale`,
+    ].filter(Boolean).join(" · ");
     const chip = (id, label, n) => {
       const on = this.filter === id;
       return h_flex().id(`chip-${id}`).h(24).px(9).gap(5).flex_none().items_center().rounded(12)
@@ -548,10 +574,14 @@ export default class Quota extends View {
       .on_key_down((e) => { if (e.key === "escape") closeOverlay(props().overlay); })
       .child(h_flex().h(44).flex_none().px(14).gap(10).items_center().border_b(1).border_color(t.border)
         .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Usage"))
-        .child(div().flex_1().min_w(0).truncate().text_size(11.5).text_color(t.dim)
-          .child(`${list.length} account${list.length === 1 ? "" : "s"}${newest ? ` · updated ${ago(newest, now)}` : ""}`))
-        .child(iconButton("usage-refresh", "Ask the providers again", svg("mods/shepherd-quota/icons/refresh.svg").size(14), (cx) => {
-          setShared(REFRESH, Date.now());
+        .child(div().flex_1().min_w(0).truncate().text_size(11.5)
+          .text_color((recent ? status.failures.length : stale) ? t.blocked : t.dim)
+          .when(Boolean(recent && status.failures.length), el => el.tooltip(status.failures.join("\n")))
+          .child(summary))
+        .child(iconButton("usage-refresh", "Refresh usage", svg("mods/shepherd-quota/icons/refresh.svg").size(14)
+          .text_color(recent && status.busy ? t.border : t.dim), (cx) => {
+          if (recent && status.busy) return;
+          setShared(REFRESH, Math.max(Date.now(), (shared(REFRESH) ?? 0) + 1));
           cx.notify();
         }))
         .child(iconButton("usage-close", "Close", svg("mods/shepherd-quota/icons/x.svg").size(14), () => closeOverlay(props().overlay))))
@@ -563,16 +593,25 @@ export default class Quota extends View {
           .cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_mouse_down("left", stop)
           .on_click((_e, cx) => { this.sort = this.sort === "urgent" ? "provider" : "urgent"; this.saveView(); cx.notify(); })
-          .child(this.sort === "urgent" ? "Runs out first" : "By provider")
+          .child(this.sort === "urgent" ? "Most urgent" : "By provider")
           .child(svg("mods/shepherd-quota/icons/arrow-up-down.svg").size(12))))
       .when(Boolean(top), (el) => el.child(h_flex().flex_none().mx(14).mb(8).px(10).py(7).gap(8).items_center().rounded(8)
-        .bg(leftColor(t, topLeft) + "18").border(1).border_color(leftColor(t, topLeft) + "44").text_size(11.5)
+        .bg(t.blocked + "10").border(1).border_color(t.blocked + "33").text_size(11.5)
+        .id("usage-warning").cursor_pointer().tooltip("Show account details")
+        .on_mouse_down("left", stop)
+        .on_click((_e, cx) => {
+          this.filter = top.e.provider;
+          this.sort = "urgent";
+          this.expanded.add(top.e.key);
+          cx.notify();
+        })
         .child(providerIcon(t, top.e.provider, 14))
         .child(div().flex_none().font_medium().text_color(t.foreground).child(`${top.u.w.label} ${Math.round(topLeft)}% left`))
-        .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child([
-          top.e.account?.email || top.e.account?.name || who(top.e),
-          top.u.w.resets && `resets in ${inTime(top.u.w.resets, now)}`,
-          topPace !== null && topPace > 10 && "running out early",
+        .child(div().flex_1().min_w(0).truncate().text_color(t.muted)
+          .child(`${planName(top.e.provider, top.e.plan) || PROVIDERS[top.e.provider].name} · ${who(top.e)}`))
+        .child(div().flex_none().text_color(t.muted).child([
+          topLeft > 0 && topPace > 10 && "May run out early",
+          top.u.w.resets && `↻ ${inTime(top.u.w.resets, now)}`,
         ].filter(Boolean).join(" · ")))))
       .child(v_flex().id("usage-list").flex_1().min_h(0).px(6).pb(10).gap(2).overflow_y_scrollbar()
         .when(list.length === 0, (el) => el.child(div().p(10).text_size(12).text_color(t.dim).child("No usage yet. Claude Code and Antigravity report it through shepherd-report in their status line; Codex, Copilot and OpenCode Go are asked on the machine they run on.")))
@@ -651,9 +690,8 @@ export default class Quota extends View {
     // The Usage window's refresh: ask every login again, now.
     const asked = shared(REFRESH);
     if (typeof asked === "number" && asked !== this.asked) {
-      const first = this.asked === undefined;
       this.asked = asked;
-      if (!first) { this.polled.clear(); this.fallback(cx); }
+      this.fallback(cx, true);
     }
     if (this.firstLook !== true) {
       this.firstLook = true;
