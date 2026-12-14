@@ -7,16 +7,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const BIN = fileURLToPath(new URL("../bin/shepherd-report", import.meta.url));
+const BIN = fileURLToPath(new URL("../bin/shepherd", import.meta.url));
 
-// The shepherd.quota label shepherd-report writes for one status line, through a stand-in hc.
+// The shepherd.quota label shepherd report writes for one status line, through a stand-in hc.
 function quotaLabel(line, oauthAccount) {
   const dir = mkdtempSync(join(tmpdir(), "shepherd-report-"));
   if (oauthAccount) writeFileSync(join(dir, ".claude.json"), JSON.stringify({ oauthAccount }));
   writeFileSync(join(dir, "hc"), `#!/bin/sh\nfor a in "$@"; do printf '%s\\n' "$a"; done > "${dir}/labels"\n`);
   chmodSync(join(dir, "hc"), 0o755);
   const env = { PATH: `${dir}:${process.env.PATH}`, HOME: dir, XDG_CACHE_HOME: join(dir, "cache"), HC_TERMINAL_ID: "t0" };
-  execFileSync("bash", [BIN], { input: JSON.stringify(line), env });
+  execFileSync(BIN, ["report"], { input: JSON.stringify(line), env });
   if (!existsSync(join(dir, "labels"))) return null;
   const label = readFileSync(join(dir, "labels"), "utf8").split("\n").find((l) => l.startsWith("shepherd.quota="));
   return label ? JSON.parse(label.slice("shepherd.quota=".length)) : null;

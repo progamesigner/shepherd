@@ -1,5 +1,5 @@
 // What the chat runs on the agent's machine, as: sh -c SCRIPT sh <args...>
-// JSONL transcripts need sh and jq (as shepherd-report does); OpenCode's database needs python3.
+// JSONL transcripts need sh and jq (as shepherd report does); OpenCode's database needs python3.
 //
 // Every reader prints {"end": <cursor>, "reset", "items": [...]} or {"error"}, where items are:
 //   {k:"user", id, ts, text, images}    a person's message; images: [{data (base64), media}]

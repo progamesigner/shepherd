@@ -1,3 +1,5 @@
+import { label } from "./data.js";
+
 const TEXT_MAX = 24;
 
 const text = (value) => typeof value === "string"
@@ -14,16 +16,6 @@ export function safeURL(value) {
   }
 }
 
-function objectLabel(labels, key) {
-  if (!labels?.[key]) return null;
-  try {
-    const value = JSON.parse(labels[key]);
-    return value && typeof value === "object" && !Array.isArray(value) ? value : null;
-  } catch {
-    return null;
-  }
-}
-
 function linked(kind, label, url, color, title = label) {
   const value = text(label);
   return value ? { kind, text: value, url: safeURL(url), color, title } : null;
@@ -33,7 +25,7 @@ export function badgeFor(terminal, git = null) {
   const labels = terminal?.labels ?? {};
   const raw = labels["shepherd.badge"];
   if (typeof raw === "string" && raw.trim()) {
-    const custom = objectLabel(labels, "shepherd.badge");
+    const custom = label(terminal, "shepherd.badge");
     if (custom) {
       const color = typeof custom.color === "string" && (/^#[\da-f]{3}(?:[\da-f]{3})?$/i.test(custom.color) || /^[a-z]+$/i.test(custom.color))
         ? custom.color.replace(/^#([\da-f])([\da-f])([\da-f])$/i, "#$1$1$2$2$3$3") : null;
@@ -45,14 +37,14 @@ export function badgeFor(terminal, git = null) {
     }
   }
 
-  const issue = objectLabel(labels, "shepherd.issue");
+  const issue = label(terminal, "shepherd.issue");
   if (issue && (typeof issue.n === "number" || typeof issue.n === "string")) {
     const b = linked("issue", `Issue #${issue.n}`, issue.url, null, `Issue #${issue.n}`);
     if (b) return b;
   }
 
-  const ci = objectLabel(labels, "shepherd.ci");
-  const session = objectLabel(labels, "shepherd.session");
+  const ci = label(terminal, "shepherd.ci");
+  const session = label(terminal, "shepherd.session");
   const pr = session?.pr;
   if (pr && (typeof pr.n === "number" || typeof pr.n === "string")) {
     const number = (pr.kind === "mr" ? "!" : "#") + pr.n;

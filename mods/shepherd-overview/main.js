@@ -1,7 +1,8 @@
+import { events as readEvents } from "./data.js";
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, TextareaState, Textarea, Popover, Popup, ScrollHandle } from "gpui-base";
 import { agents, closeOverlay, exec, hc, knownAgents, machines, openOverlay, panes, props, run, settings, shared, spaces, terminals, theme, window } from "herdr";
-import { delivery, inventorySteps } from "./scene.js";
+import { delivery, inventorySteps } from "./inventory.js";
 import { CLASH, INK, button, character, elapsed, fuel, signal, waiting } from "./overview.js";
 import { FILTERS, HANDOFF, avatar, model, overviewView, readingOrder, rowBox } from "./cards.js";
 import { parseScreen, paragraphs } from "./screen.js";
@@ -821,7 +822,7 @@ export default class Overview extends View {
   awayView(desks, o) {
     if (!this.awayFrom) return null;
     const { t } = o, spentOf = o.spent;
-    const log = (shared("shepherd.events") ?? []).filter(e => e.at > this.awayFrom && e.at <= this.opened && desks.has(e.id));
+    const log = readEvents(shared).filter(e => e.at > this.awayFrom && e.at <= this.opened && desks.has(e.id));
     const all = log.length ? log.map(e => ({ d: desks.get(e.id), s: e.s, at: e.at }))
       : [...desks.values()].map(d => ({ d, s: d.state, at: d.since })).filter(e => e.at > this.awayFrom && e.at <= this.opened);
     const last = new Map(all.map(e => [e.d.id, e]));

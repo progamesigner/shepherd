@@ -19,7 +19,7 @@
 # "at" stays fresh. Outside herdr-core (no HC_TERMINAL_ID) it does nothing.
 #
 # Status line usage (keep the status line fast; this runs in the background):
-#   command -v shepherd-report >/dev/null && { printf '%s' "$input" | shepherd-report >/dev/null 2>&1 & }
+#   command -v shepherd >/dev/null && { printf '%s' "$input" | shepherd report >/dev/null 2>&1 & }
 
 [ -n "$HC_TERMINAL_ID" ] || exit 0
 command -v jq >/dev/null 2>&1 && command -v hc >/dev/null 2>&1 || exit 0

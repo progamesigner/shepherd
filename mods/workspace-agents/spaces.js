@@ -3,6 +3,8 @@
 // avatar colors. Moved here from the "shepherd-spaces" mod (itself cloned from
 // Herdr's shipped "spaces" mod, 0.1.12, Apache License 2.0), which this list replaces.
 
+import { checkout } from "./git.js";
+import { keys } from "./data.js";
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, machines, panes, hc, exec, shared, setShared, watchFolder, window } from "herdr";
@@ -14,11 +16,10 @@ function place(s, ps) {
   return ps.find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
 const where = (s, ps) => JSON.stringify([s.machine ?? null, place(s, ps)]);
-const base = (path) => path.replace(/\/+$/, "").split("/").pop();
 // Changes made outside Herdr (an editor's save, a commit in another app): looked
 // for this often, in repos the list shows, while the window is in front.
 const FALLBACK = 60000;
-const SHARED_GIT = "shepherd.spaces.git";
+
 
 // What a stored color name looks like on an avatar (the same in every mod
 // that draws space avatars): one strong color per hue, light and dark alike.
@@ -206,30 +207,10 @@ export class SpaceState {
     this.checked[key] = Date.now();
     this.unsure.delete(key);
     try {
-      // No optional locks, no fsmonitor: writes nothing under .git that watch() would wake on.
-      const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"], { cwd, on });
-      if (r.code !== 0) {
-        // Only git's own "no" is remembered as no repo; anything else is asked again.
-        if (!/not a git repository/i.test(r.stderr)) this.unsure.add(key);
-        this.git[key] = null;
-        return;
-      }
-      // The repo's own .git folder names it; a worktree's top differs from it.
-      const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd, on });
-      const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd, on });
-      const repo = common.stdout.trim();
-      const name = repo.endsWith("/.git") ? base(repo.slice(0, -5)) : base(repo).replace(/\.git$/, "");
-      const info = { name, branch: null, ahead: 0, behind: 0, dirty: 0, repo: JSON.stringify([on, repo]), linked: repo !== `${top.stdout.trim()}/.git` };
-      for (const line of r.stdout.split("\n")) {
-        if (line.startsWith("# branch.head ")) info.branch = line.slice(14);
-        else if (line.startsWith("# branch.ab ")) {
-          const [a, b] = line.slice(12).split(" ");
-          info.ahead = Math.abs(parseInt(a, 10)) || 0;
-          info.behind = Math.abs(parseInt(b, 10)) || 0;
-        } else if (line && !line.startsWith("#")) info.dirty++;
-      }
+      const { info, repo, retry } = await checkout(exec, { on, cwd });
+      if (retry) this.unsure.add(key);
       this.git[key] = info;
-      if (!on) this.watch(repo, cx);
+      if (!on && info) this.watch(repo, cx);
     } catch {
       // Couldn't ask (the machine is away): keep what it showed, look again later.
       this.git[key] ??= null;
@@ -245,7 +226,7 @@ export class SpaceState {
       if (g) out[s.id] = { branch: g.branch, ahead: g.ahead, behind: g.behind, dirty: g.dirty };
     }
     const text = JSON.stringify(out);
-    if (text !== JSON.stringify(shared(SHARED_GIT) ?? {})) setShared(SHARED_GIT, out);
+    if (text !== JSON.stringify(shared(keys.git) ?? {})) setShared(keys.git, out);
   }
 
   watch(repo, cx) {

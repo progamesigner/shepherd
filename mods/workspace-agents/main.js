@@ -14,9 +14,11 @@
 //                       missing (cleared once herdr.space is set); the plain shell Herdr puts
 //                       in a space made this way is closed once another tab arrives
 //   shepherd.pane-name  a name for the terminal, shown after the tab's name
-//   shepherd.session    model, effort, cache and pull request from `shepherd-report`
+//   shepherd.session    model, effort, cache and pull request from `shepherd report`
 //   shepherd.snooze     {"until": ms, "from": status}: hidden in Snoozed until then
 
+import { label as jsonLabel } from "./data.js";
+import { journal } from "./journal.js";
 import { View, div, image, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, hc, exec, notify, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, layoutOptions, home } from "herdr";
@@ -93,17 +95,6 @@ const SPACE_NAME = "shepherd.space-name";
 const PANE_NAME = "shepherd.pane-name";
 const SNOOZE = "shepherd.snooze";
 
-function jsonLabel(terminal, key) {
-  const raw = terminal?.labels?.[key];
-  if (typeof raw !== "string" || !raw) return null;
-  try {
-    const value = JSON.parse(raw);
-    return value && typeof value === "object" ? value : null;
-  } catch {
-    return null;
-  }
-}
-
 function snoozeOf(terminal) {
   const s = jsonLabel(terminal, SNOOZE);
   return typeof s?.until === "number" ? s : null;
@@ -150,8 +141,6 @@ const SORTS = [
   { id: "priority", label: "Priority", icon: "clock" },
   { id: "grouped", label: "Grouped by space", icon: "layers" },
 ];
-const EVENTS = "shepherd.events", EVENTS_MAX = 400, EVENTS_MS = 3 * 86400000;
-const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[1];
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
 
@@ -173,10 +162,7 @@ export default class Agents extends View {
     this.tabOver = null; // the tab id under the pointer, in the same space
     // Each agent's last state and when it changed (ms), kept across restarts.
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
-    // Every state change, oldest first, for Overview's While you were away (shared as shepherd.events).
-    this.events = JSON.parse(localStorage.getItem("events") ?? "[]");
-    this.lastState = new Map(this.events.map((e) => [e.id, e.s]));
-    setShared(EVENTS, this.events);
+    this.journal = journal(localStorage, setShared);
     this.pendingPins = JSON.parse(localStorage.getItem("pins") ?? "[]");
     if (!this.pendingPins.length) localStorage.removeItem("pins");
     this.migratingPins = new Set();
@@ -426,20 +412,6 @@ export default class Agents extends View {
     const listed = new Set(list.map((a) => a.address));
     for (const [k, c] of Object.entries(this.changed)) if (!listed.has(k) && now - c.at > 30 * 86400000) delete this.changed[k];
     localStorage.setItem("changed", JSON.stringify(this.changed));
-  }
-
-  // Logs each change of state as it happens, with when the agent reports it changed.
-  journal(list, now) {
-    const added = [];
-    for (const a of list) {
-      if (this.lastState.get(a.address) === a.status) continue;
-      this.lastState.set(a.address, a.status);
-      added.push({ id: a.address, s: a.status, at: Number.isFinite(a.since) ? a.since : now });
-    }
-    if (!added.length) return;
-    this.events = [...this.events, ...added].filter((e) => now - e.at < EVENTS_MS).slice(-EVENTS_MAX);
-    localStorage.setItem("events", JSON.stringify(this.events));
-    setShared(EVENTS, this.events);
   }
 
   // Keep offline pins until their terminal returns, and keep each pending until

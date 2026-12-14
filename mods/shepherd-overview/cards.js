@@ -1,3 +1,4 @@
+import { spaceGit } from "./data.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { shared } from "herdr";
@@ -125,7 +126,7 @@ function card(s, o) {
   const { t } = o, open = s.roots.some(r => r.tree.some(x => x.d.id === o.selected));
   const edge = open ? t.foreground + "88" : s.clash ? CLASH + "66" : "#00000000";
   const count = s.roots.reduce((n, r) => n + r.tree.length, 0), key = "space-" + s.room.id, pop = o.menuFor(key);
-  const at = s.site + "|" + s.room.id, g = s.room.id ? (shared("shepherd.spaces.git") ?? {})[s.room.id] : null;
+  const at = s.site + "|" + s.room.id, g = s.room.id ? spaceGit(shared, s.room.id) : null;
   return v_flex().id("card-" + at).w_full().min_w(0).p(8).gap(2).rounded(12).bg(t.surface).shadow_sm().border_1().border_color(edge)
     .on_size_change((z, cx) => o.measured("card-" + at, z.height, cx))
     .child(h_flex().id("head-" + at).relative().gap(8).px(4).pb(4).items_center()

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const BIN = fileURLToPath(new URL("../bin/shepherd-codex-statusline", import.meta.url));
+const BIN = fileURLToPath(new URL("../bin/shepherd", import.meta.url));
 
 // The footer's text for one statusline state, as Codex reads it.
 function footer(state) {
@@ -12,7 +12,7 @@ function footer(state) {
     params: { uri: "ui://shepherd-statusline/footer", _meta: { "com.openai/codex-statusline-state": state } } };
   const env = { ...process.env };
   delete env.HC_TERMINAL_ID;
-  const reply = JSON.parse(execFileSync("python3", [BIN], { input: JSON.stringify(request) + "\n", env }));
+  const reply = JSON.parse(execFileSync(BIN, ["statusline", "codex"], { input: JSON.stringify(request) + "\n", env }));
   const tree = JSON.parse(reply.result.contents[0].text);
   return tree.children.map((c) => c.children.join("")).filter((s) => s !== "·");
 }

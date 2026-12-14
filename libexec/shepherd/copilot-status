@@ -3,7 +3,7 @@
 # does not send itself yet (github/copilot-cli#5320). herdr-core then knows it as the
 # "copilot" agent: working, idle or blocked, as it knows Claude Code, Codex and agy.
 #
-#   shepherd-copilot-status <SessionStart|UserPromptSubmit|PreToolUse|PostToolUse|
+#   shepherd hook copilot <SessionStart|UserPromptSubmit|PreToolUse|PostToolUse|
 #                            postToolUseFailure|permissionRequest|Notification|Stop|SessionEnd>
 #
 # A hook's stdout goes to Copilot, so the record goes to the terminal itself. Outside

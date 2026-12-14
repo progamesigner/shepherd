@@ -5,138 +5,27 @@
 // resets and pace, filtered by provider and sorted by urgency. A click beside
 // it or Esc closes it.
 //
-// Where the numbers come from, newest first per account:
-//   1. `shepherd.quota` labels that `shepherd-report` writes from an agent's status
-//      line, on terminals of any connected machine: Claude Code's documented
-//      `rate_limits`, and Antigravity's quota summary from its local language
-//      server (else its status line's `quota` buckets).
-//   2. A fallback on the machine that holds the login, when no label is fresh: its
-//      `curl` asks the providers' own usage endpoints (Claude's OAuth usage, ChatGPT's
-//      Codex usage, GitHub's Copilot user, OpenCode Go's usage). These are
-//      undocumented and may change; the token never leaves that machine. Results are
-//      kept in shared("shepherd.quota").
 // Remaining quota is shown (100% = untouched), as the status line does. Pace compares
 // what is used with how much of the window has gone by: well ahead of the clock runs
 // out early. A card's bar marks how much of the window's time is left.
 
+import * as host from "herdr";
+import * as fs from "fs/promises";
+import { openScreen } from "./screens.js";
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, machines, spaces, exec, run, theme, shared, setShared, openOverlay, closeOverlay, props, window, home, layout, updates } from "herdr";
-import { PARSE, bucketWindows, planName, mainWindows, toMs, win, windowsOf } from "./parse.js";
+import { agents, terminals, panes, focused, machines, spaces, run, theme, shared, setShared, openOverlay, closeOverlay, props, home, layout, updates } from "herdr";
+import { keys as dataKeys } from "./data.js";
+import { planName } from "./parse.js";
+import { Usage, PROVIDERS, ORDER, running, providerOf, machineOf, fromLabel, entries, who, left, elapsed, paceDelta, urgency } from "./usage.js";
 
-const STORE = "shepherd.quota";
-const ACCOUNTS = "shepherd.quota.accounts"; // every account and its users, for other mods to show
-const FRESH_MS = 10 * 60000; // a label newer than this needs no fallback
-const POLL_MS = 5 * 60000; // fallback at most this often per machine and provider
-const RETRY_MS = 30 * 60000; // after a failed fallback (no login, no curl/jq)
 const STALE_MS = 30 * 60000; // older numbers are marked as such
-
-// Prints {"account": {...}, "usage": <endpoint body>} or {"error": "..."}. Needs curl and jq.
-// The token goes to curl on stdin (-H @-), so it is not in the process list.
-const FALLBACK = `
-fail() { jq -nc --arg e "$1" '{error: $e}' 2>/dev/null || printf '{"error":"fallback needs jq"}\\n'; exit 0; }
-command -v curl >/dev/null 2>&1 || fail "curl is not installed"
-command -v jq >/dev/null 2>&1 || fail "jq is not installed"
-case "$1" in
-claude)
-  dir=\${CLAUDE_CONFIG_DIR:-$HOME/.claude}
-  conf=\${CLAUDE_CONFIG_DIR:+$CLAUDE_CONFIG_DIR/.claude.json}; conf=\${conf:-$HOME/.claude.json}
-  token=$(jq -r '.claudeAiOauth.accessToken // empty' "$dir/.credentials.json" 2>/dev/null)
-  if [ -z "$token" ] && command -v security >/dev/null 2>&1; then
-    token=$(security find-generic-password -s 'Claude Code-credentials' -w 2>/dev/null | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)
-  fi
-  [ -n "$token" ] || fail "no Claude Code login"
-  account=$(jq -c '.oauthAccount // {} | {id: .accountUuid, email: .emailAddress, org: .organizationName, tier: .organizationRateLimitTier}' "$conf" 2>/dev/null) || account='{}'
-  body=$(printf 'Authorization: Bearer %s\\n' "$token" | curl -fsS -m 15 -H @- -H 'anthropic-beta: oauth-2025-04-20' -H 'Accept: application/json' https://api.anthropic.com/api/oauth/usage 2>&1) || fail "$body"
-  ;;
-codex)
-  auth=\${CODEX_HOME:-$HOME/.codex}/auth.json
-  token=$(jq -r '.tokens.access_token // empty' "$auth" 2>/dev/null)
-  id=$(jq -r '.tokens.account_id // empty' "$auth" 2>/dev/null)
-  [ -n "$token" ] || fail "no Codex login"
-  account=$(jq -nc --arg id "$id" '{id: (if $id == "" then null else $id end)}')
-  body=$({ printf 'Authorization: Bearer %s\\n' "$token"; [ -n "$id" ] && printf 'ChatGPT-Account-Id: %s\\n' "$id"; } | curl -fsS -m 15 -H @- -H 'User-Agent: codex_cli_rs/0.1' -H 'Accept: application/json' https://chatgpt.com/backend-api/wham/usage 2>&1) || fail "$body"
-  ;;
-copilot)
-  # Copilot CLI's login (its config starts with // comments), else OpenCode's Copilot
-  # login, else gh's token.
-  token=$(sed '/^[[:space:]]*\\/\\//d' "\${COPILOT_HOME:-$HOME/.copilot}/config.json" 2>/dev/null | jq -r '[.authTokens // {} | to_entries[] | .value.token // empty][0] // empty' 2>/dev/null)
-  [ -n "$token" ] || token=$(jq -r '."github-copilot".refresh // empty' "\${XDG_DATA_HOME:-$HOME/.local/share}/opencode/auth.json" 2>/dev/null)
-  [ -n "$token" ] || token=$(gh auth token 2>/dev/null)
-  [ -n "$token" ] || fail "no Copilot login"
-  account='{}'
-  body=$(printf 'Authorization: token %s\\n' "$token" | curl -fsS -m 15 -H @- -H 'Accept: application/json' -H 'X-GitHub-Api-Version: 2025-04-01' https://api.github.com/copilot_internal/user 2>&1) || fail "$body"
-  body=$(printf '%s' "$body" | jq -c '{login, copilot_plan, quota_reset_date, quota_reset_date_utc, quota_snapshots}' 2>/dev/null) || fail "unexpected answer"
-  ;;
-opencode)
-  # OpenCode's Console sign-in (opencode auth login), as OpenCode itself reads Go usage.
-  db=\${XDG_DATA_HOME:-$HOME/.local/share}/opencode/opencode.db
-  [ -f "$db" ] || fail "no OpenCode data"
-  q="select value from credential where integration_id = 'opencode' and active = 1 order by time_updated desc limit 1"
-  cred=$(sqlite3 -readonly "$db" "$q" 2>/dev/null)
-  if [ -z "$cred" ] && command -v python3 >/dev/null 2>&1; then
-    cred=$(python3 -I -c 'import sqlite3, sys; r = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True).execute(sys.argv[2]).fetchone(); print(r[0] if r else "")' "$db" "$q" 2>/dev/null)
-  fi
-  [ -n "$cred" ] || fail "no OpenCode Console login (needs sqlite3 or python3 to read it)"
-  token=$(printf '%s' "$cred" | jq -r 'if .type == "oauth" then .access else .key end // empty' 2>/dev/null)
-  org=$(printf '%s' "$cred" | jq -r '.metadata.orgID // empty' 2>/dev/null)
-  expires=$(printf '%s' "$cred" | jq -r '.expires // 0 | floor' 2>/dev/null)
-  [ -n "$token" ] && [ -n "$org" ] || fail "no OpenCode Console workspace"
-  [ "\${expires:-0}" = 0 ] || [ "$expires" -gt "$(date +%s)000" ] || fail "OpenCode Console login expired; open OpenCode to refresh it"
-  origin=$(printf '%s' "$cred" | jq -r '.metadata.server // "https://opencode.ai"' | sed -E 's#^(https?://[^/]+).*#\\1#; s#//console\\.opencode\\.ai$#//opencode.ai#')
-  account=$(printf '%s' "$cred" | jq -c '.metadata // {} | {id: (.accountID // null), email: (.email // null), org: (.orgName // null)}')
-  body=$({ printf 'Authorization: Bearer %s\\n' "$token"; printf 'x-opencode-org-id: %s\\n' "$org"; } | curl -fsS -m 15 -H @- -H 'Accept: application/json' "$origin/zen/go/v1/usage" 2>&1) || fail "$body"
-  ;;
-*) fail "unknown provider" ;;
-esac
-printf '%s' "$body" | jq -c --argjson account "$account" '{account: $account, usage: .}' 2>/dev/null || fail "unexpected answer"
-`;
-
-// Whether an agent runs this program, by Herdr's agent kind, program key or name.
-// Whether a running program is this one: by Herdr's agent kind, the program table's key or
-// name, or the terminal's foreground process (herdr-core does not know every agent: OpenCode
-// and Copilot CLI run as plain terminals, Copilot's process even calls itself "MainThread").
-const baseName = (v) => (typeof v === "string" ? v.split(/[\\/]/).at(-1) : null);
-const runs = (re) => (a) => [
-  a.app, a.agent, a.program?.key, a.program?.name,
-  a.foreground?.name, baseName(a.foreground?.argv?.[0]), baseName(a.argv?.at?.(-1)),
-].some((v) => typeof v === "string" && re.test(v));
-
-// Every program that might hold a login: Herdr's agents, then every terminal pane (with
-// its pane's program and its terminal's own fields), one per address.
-function running() {
-  const byAddress = new Map();
-  for (const a of agents()) if (a.address) byAddress.set(a.address, a);
-  const terminalByAddress = new Map(terminals().map((t) => [t.address, t]));
-  for (const p of panes()) {
-    if (!p.terminal || byAddress.has(p.terminal)) continue;
-    byAddress.set(p.terminal, { ...terminalByAddress.get(p.terminal), address: p.terminal, program: p.program });
-  }
-  for (const t of terminals()) if (t.address && !byAddress.has(t.address)) byAddress.set(t.address, t);
-  return [...byAddress.values()];
-}
-const providerOf = (a) => (a ? Object.keys(PROVIDERS).find((p) => PROVIDERS[p].is(a)) : undefined);
-
-// In display order. `fallback`: asked on the login's machine when no label is fresh.
-const PROVIDERS = {
-  claude: { name: "Claude", app: "Claude Code", fallback: true, is: runs(/^claude([- ]code)?$/i) },
-  codex: { name: "Codex", app: "Codex", fallback: true, is: runs(/^codex$/i) },
-  copilot: { name: "Copilot", app: "GitHub Copilot", fallback: true, is: runs(/copilot/i) },
-  opencode: { name: "OpenCode", app: "OpenCode", fallback: true, is: runs(/^open ?code$/i) },
-  // Only shepherd-report brings its quota: from its language server while agy runs,
-  // else from its status line.
-  antigravity: { name: "Antigravity", app: "Antigravity CLI", fallback: false, is: runs(/antigravity|^agy$/i) },
-};
-const ORDER = Object.keys(PROVIDERS);
-
-const REFRESH = "shepherd.quota.refresh";
-const STATUS = "shepherd.quota.status";
 
 // The foot's buttons, as in jotyy/herdr-ovis-studio: Machines opens Herdr's shipped
 // machine-add mod.
 const ACTIONS = {
   settings: () => run("app.settings"),
-  overview: () => run("mod.open", { name: "shepherd-overview" }),
+  overview: () => openScreen("overview", host, fs.exists),
   machines: () => run("mod.open", { name: "machine-add" }),
 };
 
@@ -147,58 +36,6 @@ function findSidebar(node) {
     if (found) return found;
   }
   return null;
-}
-
-const machineOf = (address) => (address?.includes("/") ? address.slice(0, address.indexOf("/")) : "");
-
-function jsonLabel(terminal, key) {
-  const raw = terminal?.labels?.[key];
-  if (typeof raw !== "string" || !raw) return null;
-  try {
-    const value = JSON.parse(raw);
-    return value && typeof value === "object" ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-const accountKey = (provider, account, machine) => `${provider}:${account?.id || account?.email || `@${machine}`}`;
-
-// One account's numbers from a `shepherd.quota` label.
-function fromLabel(terminal) {
-  const q = jsonLabel(terminal, "shepherd.quota");
-  if (!q || !PROVIDERS[q.provider]) return null;
-  const machine = machineOf(terminal.address);
-  return {
-    key: accountKey(q.provider, q.account, machine),
-    provider: q.provider,
-    account: q.account ?? {},
-    plan: q.plan ?? null,
-    windows: Array.isArray(q.windows) ? bucketWindows(q.windows)
-      : mainWindows(win(q.five_hour?.used, q.five_hour?.resets), win(q.seven_day?.used, q.seven_day?.resets)),
-    at: toMs(q.at) ?? 0,
-    source: q.source ?? "status line",
-    machines: [machine],
-  };
-}
-
-// Every account, newest numbers first. A window past its reset starts again unused.
-function entries(now) {
-  const byKey = new Map();
-  const add = (e) => {
-    if (!e) return;
-    const old = byKey.get(e.key);
-    const machines = [...new Set([...(old?.machines ?? []), ...(e.machines ?? [])])];
-    if (!old || e.at > old.at) byKey.set(e.key, { ...e, account: { ...old?.account, ...e.account }, machines });
-    else old.machines = machines;
-  };
-  for (const e of Object.values(shared(STORE) ?? {})) add(e);
-  for (const t of terminals()) add(fromLabel(t));
-  for (const e of byKey.values()) {
-    e.windows = windowsOf(e).map((w) => (w.resets && w.resets <= now ? { ...w, used: null, resets: null, rolled: true } : w));
-  }
-  const rank = (p) => (ORDER.includes(p) ? ORDER.indexOf(p) : ORDER.length);
-  return [...byKey.values()].sort((a, b) => (a.provider === b.provider ? b.at - a.at : rank(a.provider) - rank(b.provider)));
 }
 
 // What the foot shows for the focused pane: quota when supported, otherwise its live context.
@@ -245,34 +82,7 @@ function inTime(ms, now) {
   return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.round(m / 1440)}d`;
 }
 
-const who = (e) => e.account?.email || e.account?.name || e.account?.org || (e.machines?.[0] ? e.machines[0] : "this computer");
-
-const left = (w) => (typeof w?.used === "number" ? Math.max(0, Math.min(100, 100 - w.used)) : null);
 const leftColor = (t, l) => (l === null ? t.dim : l <= 10 ? t.blocked : l <= 50 ? t.ansi3 ?? t.working : t.accent);
-
-// How far through its window the clock is (0..1), when the window's length is known.
-function elapsed(w, span, now) {
-  if (!w?.resets || !span) return null;
-  return Math.max(0, Math.min(1, 1 - (w.resets - now) / span));
-}
-
-// How far a window runs ahead of its clock, in points (positive: runs out early).
-function paceDelta(w, now) {
-  const e = elapsed(w, w?.span, now);
-  return e === null || typeof w?.used !== "number" ? null : w.used - e * 100;
-}
-
-// An account's most urgent window: the least left, an early runner first among equals.
-function urgency(e, now) {
-  let best = null;
-  for (const w of e.windows) {
-    const l = left(w);
-    if (l === null) continue;
-    const score = l - Math.max(0, paceDelta(w, now) ?? 0) / 2;
-    if (!best || score < best.score) best = { w, score, left: l };
-  }
-  return best;
-}
 
 function pace(w, span, now) {
   const e = elapsed(w, span, now);
@@ -299,41 +109,6 @@ function providerIcon(t, provider, size) {
     .child((PROVIDERS[provider]?.name ?? provider)[0]?.toUpperCase() ?? "?");
 }
 
-// Each window's recent readings of what is left, keyed "account|window", to see how fast it goes.
-const READINGS = new Map();
-// When a window runs out at its pace over the last two hours, if that comes before it resets.
-// Readings are stamped with when the numbers were fetched; a reset (more left, a new reset time) starts over.
-function runsOut(key, w, at, now) {
-  const l = left(w), k = key + "|" + w.label;
-  if (l === null || !at) return null;
-  const same = (r) => Math.abs((r.resets ?? 0) - (w.resets ?? 0)) < 5 * 60000 && r.left >= l;
-  const list = (READINGS.get(k) ?? []).filter((r) => now - r.at < 2 * 3600000 && same(r));
-  if (list.at(-1)?.at !== at) list.push({ at, left: l, resets: w.resets });
-  READINGS.set(k, list);
-  const used = list[0].left - l, span = at - list[0].at;
-  if (used < 2 || span < 10 * 60000) return null; // Too little to tell a pace from noise.
-  const end = Math.round(at + (l / used) * span);
-  return !w.resets || end < w.resets ? end : null;
-}
-
-// Shares every account, most urgent first, with the terminals drawing on it: its own label's
-// account, else the account of its provider on its machine. Mods cannot import each other.
-function publish() {
-  const now = Date.now(), list = entries(now), byAddress = new Map(terminals().map((t) => [t.address, t]));
-  const users = new Map(list.map((e) => [e.key, []]));
-  for (const a of running()) {
-    const own = fromLabel(byAddress.get(a.address)), p = providerOf(a);
-    const key = own?.key ?? (p && list.find((e) => e.provider === p && e.machines?.includes(machineOf(a.address)))?.key);
-    users.get(key)?.push(a.address);
-  }
-  const out = list.map((e) => ({
-    key: e.key, provider: e.provider, name: PROVIDERS[e.provider]?.name ?? e.provider, plan: planName(e.provider, e.plan), who: who(e), at: e.at,
-    score: urgency(e, now)?.score ?? 101, users: users.get(e.key),
-    windows: e.windows.map((w) => ({ label: w.label, left: left(w), resets: w.resets, span: w.span, out: runsOut(e.key, w, e.at, now) })),
-  })).sort((a, b) => a.score - b.score);
-  if (JSON.stringify(out) !== JSON.stringify(shared(ACCOUNTS))) setShared(ACCOUNTS, out);
-}
-
 export default class Quota extends View {
   init(_props, cx) {
     if (props()?.all) {
@@ -351,97 +126,7 @@ export default class Quota extends View {
       cx.timer.every(60000, (cx) => cx.notify()); // ages and resets move on their own
       return;
     }
-    this.asked = shared(REFRESH);
-    this.polled = new Map(); // "machine|provider" -> when it may be asked again
-    this.busy = new Set();
-    this.errors = new Map(); // "machine|provider" -> why its fallback failed last
-    publish();
-    cx.timer.every(60000, (cx) => {
-      this.fallback(cx);
-      publish();
-      cx.notify(); // ages and resets move on their own
-    });
-  }
-
-  // Manual requests join pending work but skip both freshness checks.
-  fallback(cx, manual = false) {
-    if (!window()) return; // `herdr-app check` renders without a window.
-    const now = Date.now();
-    const fresh = new Set();
-    for (const t of terminals()) {
-      const e = fromLabel(t);
-      if (e && now - e.at < FRESH_MS) fresh.add(`${machineOf(t.address)}|${e.provider}`);
-    }
-    const wanted = new Set(), reporting = new Set();
-    for (const a of running()) {
-      for (const [p, def] of Object.entries(PROVIDERS)) {
-        const job = `${machineOf(a.address)}|${p}`;
-        if (!def.is(a)) continue;
-        if (!def.fallback) reporting.add(job);
-        else if (manual || !fresh.has(job)) wanted.add(job);
-      }
-    }
-    if (manual) {
-      this.refresh = { pending: new Set(wanted), updated: 0, waiting: reporting.size, failures: [] };
-      this.progress();
-    }
-    for (const job of wanted) {
-      if ((!manual && (this.polled.get(job) ?? 0) > now) || this.busy.has(job)) continue;
-      this.busy.add(job);
-      const [m, provider] = job.split("|");
-      cx.spawn(async (cx) => {
-        let ok = false;
-        try {
-          const r = await exec("sh", ["-c", FALLBACK, "sh", provider], { on: m || null });
-          const out = JSON.parse(r.stdout || "{}");
-          if (out.error || !out.usage) throw Error(out.error || r.stderr || "no answer");
-          const windows = PARSE[provider](out.usage);
-          if (!windows.some((w) => typeof w.used === "number")) throw Error("no quota windows in the answer");
-          const account = provider === "codex" ? { ...out.account, email: out.usage.email ?? null }
-            : provider === "copilot" ? { id: out.usage.login ?? null, name: out.usage.login ?? null }
-            : out.account ?? {};
-          const plan = provider === "copilot" ? out.usage.copilot_plan
-            : out.usage.plan_type ?? out.usage.plan?.name ?? out.usage.plan ?? account.tier;
-          // Ultra can still report the Max family with the legacy 20x tier.
-          const ultra = provider === "claude" && plan === "max" && account.tier === "default_claude_max_20x";
-          const e = {
-            key: accountKey(provider, account, m),
-            provider,
-            account,
-            plan: ultra ? account.tier : typeof plan === "string" ? plan : null,
-            windows,
-            at: Date.now(),
-            source: "usage endpoint",
-            machines: [m],
-          };
-          setShared(STORE, { ...(shared(STORE) ?? {}), [e.key]: e });
-          this.errors.delete(job);
-          ok = true;
-        } catch (error) {
-          this.errors.set(job, `${PROVIDERS[provider].name}${m ? ` on ${m}` : ""}: ${String(error.message ?? error).split("\n")[0].slice(0, 160)}`);
-        } finally {
-          this.polled.set(job, Date.now() + (ok ? POLL_MS : RETRY_MS));
-          this.busy.delete(job);
-          if (this.refresh?.pending.delete(job)) {
-            if (ok) this.refresh.updated++;
-            else this.refresh.failures.push(this.errors.get(job));
-            this.progress();
-          }
-          if (ok) publish();
-          cx.notify();
-        }
-      });
-    }
-  }
-
-  progress() {
-    const { pending, updated, waiting, failures } = this.refresh;
-    const done = updated + failures.length;
-    const message = pending.size ? `Refreshing ${done} of ${done + pending.size}…`
-      : [updated && `${updated} updated`, failures.length && `${failures.length} failed`,
-        waiting && `${waiting} awaiting report`].filter(Boolean).join(" · ") || "No active providers";
-    setShared(STATUS, { at: Date.now(), busy: pending.size > 0, message, failures: [...failures] });
-    if (!pending.size) this.refresh = null;
+    this.usage = new Usage(cx);
   }
 
   // The foot's one line: icon, then what each window has left as a short bar.
@@ -545,7 +230,7 @@ export default class Quota extends View {
     const top = scored.find(({ e, u }) => u && now - e.at <= STALE_MS
       && (u.left <= 10 || paceDelta(u.w, now) > 10));
     const stale = shown.filter(e => now - e.at > STALE_MS).length;
-    const status = shared(STATUS);
+    const status = shared(dataKeys.status);
     const recent = status && now - status.at < 60000;
     const summary = recent ? status.message : [
       `${shown.length} account${shown.length === 1 ? "" : "s"}`, stale && `${stale} stale`,
@@ -583,7 +268,7 @@ export default class Quota extends View {
         .child(iconButton("usage-refresh", "Refresh usage", svg("mods/shepherd-quota/icons/refresh.svg").size(14)
           .text_color(recent && status.busy ? t.border : t.dim), (cx) => {
           if (recent && status.busy) return;
-          setShared(REFRESH, Math.max(Date.now(), (shared(REFRESH) ?? 0) + 1));
+          setShared(dataKeys.refresh, Math.max(Date.now(), (shared(dataKeys.refresh) ?? 0) + 1));
           cx.notify();
         }))
         .child(iconButton("usage-close", "Close", svg("mods/shepherd-quota/icons/x.svg").size(14), () => closeOverlay(props().overlay))))
@@ -616,7 +301,7 @@ export default class Quota extends View {
           top.u.w.resets && `↻ ${inTime(top.u.w.resets, now)}`,
         ].filter(Boolean).join(" · ")))))
       .child(v_flex().id("usage-list").flex_1().min_h(0).px(6).pb(10).gap(2).overflow_y_scrollbar()
-        .when(list.length === 0, (el) => el.child(div().p(10).text_size(12).text_color(t.dim).child("No usage yet. Claude Code and Antigravity report it through shepherd-report in their status line; Codex, Copilot and OpenCode Go are asked on the machine they run on.")))
+        .when(list.length === 0, (el) => el.child(div().p(10).text_size(12).text_color(t.dim).child("No usage yet. Claude Code and Antigravity report it through shepherd report in their status line; Codex, Copilot and OpenCode Go are asked on the machine they run on.")))
         .children(this.sort === "urgent" || this.filter !== "all"
           ? rows.map((e) => this.accountRow(t, e, now))
           : providerOrder.flatMap((p) => [
@@ -689,16 +374,7 @@ export default class Quota extends View {
     const list = entries(now);
     if (props()?.machineMenu) return this.machineMenu(t);
     if (props()?.all) return this.usageWindow(t, list, now);
-    // The Usage window's refresh: ask every login again, now.
-    const asked = shared(REFRESH);
-    if (typeof asked === "number" && asked !== this.asked) {
-      this.asked = asked;
-      this.fallback(cx, true);
-    }
-    if (this.firstLook !== true) {
-      this.firstLook = true;
-      this.fallback(cx);
-    }
+    this.usage.update(cx);
     const focus = subject(list);
     // The rail (a sidebar under 160 px): the quota's icon, then the two buttons side by side.
     const narrow = (findSidebar(layout())?.size?.px ?? 268) < 160;
@@ -714,7 +390,7 @@ export default class Quota extends View {
         .child(focus.program?.icon && !focus.program.shell ? programIcon(t, focus.program, 14) : terminalIcon(t, 14))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(focus.label || "Terminal"));
     const tooltip = focus.entry ? `Usage of every account${now - focus.entry.at > STALE_MS ? ` · stale data, updated ${ago(focus.entry.at, now)}` : ""}`
-      : focus.provider ? (this.errors?.get(`${focus.machine}|${focus.provider}`)
+      : focus.provider ? (this.usage.errors.get(`${focus.machine}|${focus.provider}`)
         || (PROVIDERS[focus.provider].fallback ? "Waiting for quota data" : `Waiting for quota data from ${PROVIDERS[focus.provider].app}'s status line`))
       : `No quota source · ${focus.label || "Terminal"}${focus.cwd ? ` · ${focus.cwd}` : ""}`;
     return v_flex()

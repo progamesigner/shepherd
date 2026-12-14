@@ -3,7 +3,7 @@
 // OpenCode runs its server half in one shared background service, which can't tell
 // terminals apart, so this is a TUI part: it runs in each TUI, with that terminal's
 // HC_TERMINAL_ID. Every two seconds it reads the shown session's last assistant step
-// and, when anything changed, hands it to `shepherd-report` in the shape Claude Code's
+// and, when anything changed, hands it to `shepherd report` in the shape Claude Code's
 // status line uses. OpenCode's quota stays with the shepherd-quota mod.
 import { spawn } from "node:child_process"
 
@@ -55,7 +55,7 @@ async function setup(api) {
     if (line === reported) return
     reported = line
     try {
-      const child = spawn("shepherd-report", [], { stdio: ["pipe", "ignore", "ignore"], detached: true })
+      const child = spawn("shepherd", ["report"], { stdio: ["pipe", "ignore", "ignore"], detached: true })
       child.on("error", () => {})
       child.stdin.end(line)
       child.unref()

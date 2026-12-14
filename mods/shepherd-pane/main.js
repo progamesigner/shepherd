@@ -1,7 +1,7 @@
 // A pane's header, cloned from the shipped `pane` mod (0.1.12):
 //   { "tab": "active", "pane": { "header": { "content": { "mod": "shepherd-pane" } } } }
 // Shows the program's icon, the pane's name (double-click or the pencil renames it),
-// its terminal id (double-click copies it), then what `shepherd-report` put on the
+// its terminal id (double-click copies it), then what `shepherd report` put on the
 // terminal's `shepherd.session` label (model, effort, prompt cache hit, pull request),
 // the folder, the context used (hover for tokens and the account's quota) and the
 // agent's status; buttons split, zoom and close this pane. Props from the app:

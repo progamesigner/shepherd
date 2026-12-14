@@ -1,3 +1,4 @@
+import { accountFor, accounts as readAccounts } from "./data.js";
 // The quota rail beside the overview: every account shepherd-quota knows, the one that runs out
 // first on top, with what each window has left and the agents drawing on it.
 import { div } from "gpui-kit";
@@ -8,9 +9,9 @@ import { CLASH, INK, NEUTRAL, character } from "./overview.js";
 const TINT = { claude: "#eed09b", codex: "#b5c9ee", copilot: "#c4a7f5", opencode: "#c9ced8", antigravity: "#9fd6f0" };
 const STALE_MS = 30 * 60000;
 
-export const accounts = () => shared("shepherd.quota.accounts") ?? [];
+export const accounts = () => readAccounts(shared);
 // The account an agent draws on, if shepherd-quota knows it.
-export const accountOf = (list, id) => list.find(a => a.users?.includes(id)) ?? null;
+export const accountOf = accountFor;
 // Its window with nothing left and when that comes back, if the account is spent.
 export function spent(a, now) {
   const w = a?.windows.filter(w => w.left === 0).sort((x, y) => (y.resets ?? 0) - (x.resets ?? 0))[0];

@@ -3,7 +3,7 @@
 
 A Codex status line provider (newline-delimited MCP over stdio). Codex reads its
 footer from here about once a second; each read also hands the thread's model,
-context and cache to `shepherd-report` (in the background, only when they change),
+context and cache to `shepherd report` (in the background, only when they change),
 so Shepherd shows Codex as it shows Claude Code. Codex's quota stays with the
 shepherd-quota mod, which asks ChatGPT for it.
 
@@ -11,9 +11,10 @@ The footer shows what `tui.status_line` listed before: project, branch and its
 committed changes, service tier, model and reasoning, context used, then each limit
 Codex reports (5h, weekly), named by its length.
 
-Setup (install.sh does this):
+Setup:
   [mcp_servers.shepherd-statusline]
-  command = "shepherd-codex-statusline"
+  command = "shepherd"
+  args = ["statusline", "codex"]
   env_vars = ["HC_TERMINAL_ID", "HC_SCOPE", "HC_TERMINAL_SOCKET", "XDG_CACHE_HOME"]
   [features]
   tui_extensions_statusline = true
@@ -22,7 +23,6 @@ then choose "Shepherd" under /statusline → Choose a status line provider.
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 import time
@@ -75,9 +75,9 @@ def is_fast(model):
 
 
 def report(thread):
-    """Hands the thread to shepherd-report in the shape Claude Code's status line uses."""
+    """Hands the thread to shepherd report in the shape Claude Code's status line uses."""
     global _reported
-    if not os.environ.get("HC_TERMINAL_ID") or not shutil.which("shepherd-report"):
+    if not os.environ.get("HC_TERMINAL_ID"):
         return
     model, usage = thread.get("model") or {}, thread.get("usage") or {}
     if not model.get("display_name"):  # no thread yet: keep what was last reported
@@ -98,7 +98,8 @@ def report(thread):
         return
     _reported = text
     try:
-        subprocess.Popen(["shepherd-report"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+        cli = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../bin/shepherd")
+        subprocess.Popen([cli, "report"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True).communicate(text.encode(), timeout=5)
     except (OSError, subprocess.SubprocessError):
         pass

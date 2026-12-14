@@ -1,4 +1,8 @@
 // Shepherd's active-space toolbar, compact tab picker, Project panel and agent chat controls.
+import * as host from "herdr";
+import * as fs from "fs/promises";
+import { panelItems } from "./panels.js";
+import { screens, openScreen } from "./screens.js";
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle, HoverCard } from "gpui-base";
 import { spaces, panes, terminals, layoutOptions, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
@@ -84,7 +88,7 @@ function savedPanels() {
     const panels = JSON.parse(localStorage.getItem("panels") ?? "{}");
     // Files, Changes and Graph, saved before they joined, all mean the Project panel now.
     if (panels && typeof panels === "object" && !Array.isArray(panels))
-      return Object.fromEntries(Object.entries(panels).map(([k, v]) => [k, typeof v === "string" && v !== "preview" ? "project" : v]));
+      return Object.fromEntries(Object.entries(panels).map(([k, v]) => [k, ["files", "changes", "graph", "history"].includes(v) ? "project" : v]));
   } catch {}
   return {};
 }
@@ -104,7 +108,9 @@ export default class Tabs extends View {
     // `shepherd-tabs.chat` (keys.json): the shown tab between Chat and Terminal.
     cx.spawn(async (cx) => {
       for (;;) {
-        if ((await nextCommand()) === "chat") this.toggleChat();
+        const command = await nextCommand();
+        if (command === "chat") this.toggleChat();
+        else await openScreen(command, host, fs.exists);
         cx.notify();
       }
     });
@@ -299,7 +305,8 @@ export default class Tabs extends View {
     const leftMargin = findNode(root, "sheet-left-margin");
     if (leftMargin && Boolean(leftMargin.hidden) === Boolean(sidebar?.hidden))
       run(sidebar?.hidden ? "layout.show" : "layout.hide", { id: "sheet-left-margin" });
-    const enabled = ["project", "preview"];
+    const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
+    const panels = panelItems(body, props()?.panels);
     this.syncChat(root);
     const chatTarget = this.chatTarget();
     const windows = w?.platform === "windows";
@@ -311,8 +318,7 @@ export default class Tabs extends View {
     const button = (id, icon, label, action, round = false, size = round ? 22 : 28) => div().id(id).size(size).flex_none().flex().items_center().justify_center()
       .rounded(round ? size / 2 : 6).when(round, el => el.bg(t.raised)).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
       .accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
-    const panel = findNode(root, "panel"), body = findNode(root, "panel-body");
-    this.syncPanel(space, panel, body, enabled, cx);
+    this.syncPanel(space, panel, body, panels.map(p => p.id), cx);
     const panelButton = (id, label, icon, compact) => {
       const on = panel && !panel.hidden && body?.active === id;
       return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
@@ -365,8 +371,9 @@ export default class Tabs extends View {
         .when(Boolean(lonePane?.cwd) && !compact, el => el.child(div().min_w(0).truncate().child(folder(lonePane.cwd)))))
       .when(Boolean(lone && (lone.ctx !== null || lone.tight.length)), el => el.child(quota(t, lone)))
       .child(chooser())
-      .child(panelButton("project", "Project", "mods/shepherd-project/history/icons/folder.svg", compact))
-      .child(panelButton("preview", "Preview", "mods/workspace-chrome/monitor.svg", compact))
+      .children(screens.filter(s => s.icon).map(s => button(s.id, svg(s.icon).size(15), s.title,
+        () => openScreen(s.id, host, fs.exists))))
+      .children(panels.map(p => panelButton(p.id, p.title, p.icon, compact)))
       .when(Boolean(chatTarget), el => el.child(this.chatButton(t, chatTarget, compact)))
       .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 8).gap(compact ? 3 : 6).flex_none()
         .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, compact ? 20 : captionSize))

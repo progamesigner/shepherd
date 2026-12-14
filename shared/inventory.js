@@ -1,3 +1,5 @@
+import { session as readSession, handoff } from "./data.js";
+
 function district(id, name) {
   return { id, name, counts: {}, total: 0, oldest: null };
 }
@@ -6,12 +8,6 @@ function countDesk(group, desk) {
   group.total++;
   group.counts[desk.state] = (group.counts[desk.state] ?? 0) + 1;
   if ((desk.state === "blocked" || desk.state === "error") && (!group.oldest || (desk.since ?? Infinity) < (group.oldest.since ?? Infinity))) group.oldest = desk;
-}
-
-function label(terminal, key) {
-  const raw = terminal.labels?.[key];
-  if (!raw) return null;
-  try { return JSON.parse(raw); } catch { return null; }
 }
 
 export function* inventorySteps(spaces, panes, terminals, agents) {
@@ -57,7 +53,7 @@ export function* inventorySteps(spaces, panes, terminals, agents) {
     if (t.state === "finished") continue;
     const { tab, space } = locate(t) ?? {};
     const pane = byPane.get(t.address), agent = byAgent.get(t.address);
-    const session = label(t, "shepherd.session");
+    const session = readSession(t);
     const report = t.report ?? {};
     const state = agent?.status ?? pane?.status ?? t.status;
     const name = pane?.name || t.labels?.["shepherd.pane-name"] || t.name || agent?.program?.name || pane?.program?.name || t.foreground?.name || t.address;
@@ -66,7 +62,7 @@ export function* inventorySteps(spaces, panes, terminals, agents) {
       since: agent?.since ?? t.status_ms, kind: report.kind, name, parent: t.parent, pane: pane?.pane,
       state: typeof state === "string" ? state : state?.state ?? "terminal",
       activity: [report.msg, report.title, title, t.foreground?.name].find(v => typeof v === "string" && v.trim()) || "",
-      progress: report.progress, thinking: session?.thinking === true, branch: pane?.branch, receipt: label(t, "shepherd.handoff"),
+      progress: report.progress, thinking: session?.thinking === true, branch: pane?.branch, receipt: handoff(t),
       cwd: pane?.cwd ?? t.cwd ?? t.foreground?.cwd ?? "", model: session?.model, effort: session?.effort, fast: session?.fast === true, ctx: session?.ctx, pr: session?.pr,
       tokens: session?.tokens, size: session?.size,
       program: agent?.program ?? pane?.program ?? t.program,

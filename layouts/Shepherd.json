@@ -333,7 +333,13 @@
           },
           "window_drag": true,
           "content": {
-            "mod": "shepherd-tabs"
+            "mod": "shepherd-tabs",
+            "props": {
+              "panels": {
+                "project": { "title": "Project", "icon": "mods/shepherd-project/history/icons/folder.svg" },
+                "preview": { "title": "Preview", "icon": "mods/workspace-chrome/monitor.svg" }
+              }
+            }
           }
         },
         {

@@ -4,5 +4,17 @@
   "cloned_from": {
     "name": "tabs",
     "version": "0.1.12"
-  }
+  },
+  "palette": [
+    {
+      "title": "Open Overview",
+      "command": "shepherd-tabs.overview",
+      "words": "ravens rest agents"
+    },
+    {
+      "title": "Open Agent Swarm",
+      "command": "shepherd-tabs.swarm",
+      "words": "maestro crew"
+    }
+  ]
 }

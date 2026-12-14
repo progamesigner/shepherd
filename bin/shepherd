@@ -1,0 +1,38 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    cat <<'HELP'
+Usage: shepherd report                  Read status line JSON from stdin
+       shepherd statusline codex        Serve Codex's footer over stdio
+       shepherd hook copilot EVENT      Report a Copilot hook event
+       shepherd handoff ID TITLE        Record a delivery on another terminal
+       shepherd open overview|swarm     Open a screen in Herdr App
+HELP
+}
+
+case "${0##*/}" in
+    shepherd-report) set -- report "$@" ;;
+    shepherd-handoff) set -- handoff "$@" ;;
+    shepherd-codex-statusline) set -- statusline codex "$@" ;;
+    shepherd-copilot-status) set -- hook copilot "$@" ;;
+esac
+
+case "${1-}" in
+    help|-h|--help) usage; exit 0 ;;
+    open)
+        case "${2-}" in
+            overview|swarm) [ "$#" -eq 2 ] && exec herdr-app do "shepherd-tabs.$2" ;;
+        esac
+        usage >&2; exit 2 ;;
+    report|handoff) command=$1; shift ;;
+    statusline|hook)
+        case "$1/${2-}" in
+            statusline/codex) command=codex-statusline ;;
+            hook/copilot) command=copilot-status ;;
+            *) usage >&2; exit 2 ;;
+        esac
+        shift 2 ;;
+    *) usage >&2; exit 2 ;;
+esac
+exec "$(dirname "$0")/../libexec/shepherd/$command" "$@"
