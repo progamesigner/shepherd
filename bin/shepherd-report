@@ -38,7 +38,8 @@ conf=${CLAUDE_CONFIG_DIR:+$CLAUDE_CONFIG_DIR/.claude.json}
 conf=${conf:-$HOME/.claude.json}
 account_cache=$cache/account-$(printf '%s' "$conf" | cksum | cut -d' ' -f1).json
 if [ ! -s "$account_cache" ] || [ -n "$(find "$account_cache" -mmin +10 2>/dev/null)" ]; then
-    if jq -c '.oauthAccount // {} | {id: .accountUuid, email: .emailAddress, org: .organizationName, tier: .organizationRateLimitTier}' \
+    if jq -c '.oauthAccount // {} | {id: .accountUuid, email: .emailAddress, org: .organizationName,
+        organizationType: .organizationType, seatTier: .seatTier, tier: .organizationRateLimitTier}' \
         "$conf" > "$account_cache.$$" 2>/dev/null; then
         mv "$account_cache.$$" "$account_cache"
     else

@@ -159,10 +159,29 @@ const plans = {
 };
 const product = { codex: "ChatGPT", claude: "Claude", copilot: "GitHub Copilot", opencode: "OpenCode", antigravity: "Google AI" };
 
-export function planName(provider, raw) {
+export function planName(provider, raw, account = {}) {
+  if (provider === "claude") {
+    const type = account.organizationType;
+    const seat = account.seatTier;
+    raw ??= account.tier ?? type;
+    if (type === "claude_enterprise") return "Claude Enterprise";
+    if (type === "claude_team" || /^team_/.test(seat) || raw === "team" || raw === "default_raven") {
+      if (seat === "team_tier_1" || seat === "team_premium") return "Claude Team (Premium seat)";
+      if (seat === "team_standard") return "Claude Team (Standard seat)";
+      return "Claude Team";
+    }
+  }
   if (typeof raw !== "string" || !raw.trim()) return null;
   let key = raw.trim().toLowerCase().replace(/[- ]+/g, "_");
-  if (provider === "claude") key = key.replace(/^default_claude_/, "");
+  if (provider === "claude") {
+    key = key.replace(/^(default_)?claude_/, "");
+    if (key === "max" && account.tier === "default_claude_max_20x") key = "max_20x";
+    if (typeof plans.claude[key] !== "string") {
+      if (account.organizationType === "claude_pro") return "Claude Pro";
+      if (account.organizationType === "claude_max") return "Claude Max";
+      return null;
+    }
+  }
   if (provider === "copilot") key = key.replace(/^copilot_/, "");
   const tier = plans[provider]?.[key];
   return typeof tier === "string" ? product[provider] + " " + tier : raw.trim();

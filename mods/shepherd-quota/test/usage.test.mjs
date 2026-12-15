@@ -118,3 +118,40 @@ test("only fresh risks show a warning and it opens the compact details", async (
   assert.ok(!clicks.has("usage-warning"));
   assert.ok(lines.includes("1 account · 1 stale"));
 });
+
+test("a newer quota-only label keeps the same account's plan and seat", async () => {
+  const { default: Quota } = await ready;
+  data.clear();
+  const now = Date.now();
+  const saved = (id, tier, seatTier) => ({
+    key: "claude:" + id, provider: "claude", account: { id, tier, seatTier }, plan: tier,
+    machines: ["host"], at: now - 60000, windows: [],
+  });
+  setShared("shepherd.quota", {
+    personal: saved("personal", "default_claude_max_5x"),
+    work: saved("work", "default_raven", "team_tier_1"),
+  });
+  programs = ["personal", "work"].map(id => ({ address: "host/" + id, app: "claude", labels: {
+    "shepherd.quota": JSON.stringify({ provider: "claude", account: { id }, at: now, five_hour: { used: 12 } }),
+  } }));
+  all = false;
+  new Quota().init({}, cx);
+  const accounts = shared("shepherd.quota.accounts");
+  assert.deepEqual(accounts.map(a => a.plan).sort(), ["Claude Max", "Claude Team (Premium seat)"]);
+  assert.ok(accounts.every(a => a.windows[0].left === 88));
+  all = true;
+  const dialog = new Quota();
+  dialog.init({}, cx);
+  lines = [];
+  dialog.render(cx);
+  assert.ok(lines.includes("Claude Max"));
+  assert.ok(lines.includes("Claude Team (Premium seat)"));
+});
+
+test("Claude team seats take precedence over shared limit codes", () => {
+  assert.equal(parse.planName("claude", "default_raven"), "Claude Team");
+  assert.equal(parse.planName("claude", "default_claude_max_5x",
+    { organizationType: "claude_team", seatTier: "team_standard" }), "Claude Team (Standard seat)");
+  assert.equal(parse.planName("claude", "default_raven", { seatTier: "team_tier_1" }), "Claude Team (Premium seat)");
+  assert.equal(parse.planName("claude", "default_unknown"), null);
+});
