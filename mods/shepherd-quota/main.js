@@ -17,7 +17,7 @@ import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, machines, spaces, run, theme, shared, setShared, openOverlay, closeOverlay, props, home, layout, updates } from "herdr";
 import { keys as dataKeys } from "./data.js";
-import { Usage, PROVIDERS, ORDER, running, providerOf, machineOf, fromLabel, entries, who, left, elapsed, paceDelta, urgency } from "./usage.js";
+import { Usage, PROVIDERS, ORDER, running, providerOf, machineOf, reportFor, entries, who, left, elapsed, paceDelta, urgency } from "./usage.js";
 
 const STALE_MS = 30 * 60000; // older numbers are marked as such
 
@@ -43,8 +43,8 @@ function subject(list, terms, active, ps) {
   if (!f) return { terminal: true, label: "Terminal", cwd: null };
   const pane = f.pane ? ps.find((p) => p.pane === f.pane) : null;
   const address = pane?.terminal ?? f.terminal ?? f.agent;
-  const terminal = address && terms.find((t) => t.address === address);
-  const own = terminal && fromLabel(terminal);
+  const index = address ? terms.findIndex(t => t.address === address) : -1;
+  const terminal = terms[index], own = terminal && reportFor(terminal, index).entry;
   if (own) return { entry: list.find((e) => e.key === own.key) ?? own };
   const agent = address && (active.find((a) => a.address === address)
     ?? { ...terminal, address, program: pane?.program });

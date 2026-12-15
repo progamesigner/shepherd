@@ -80,14 +80,16 @@ const runs = (re) => (a) => [
 
 // Every program that might hold a login: Herdr's agents, then every terminal pane (with
 // its pane's program and its terminal's own fields), one per address.
-function running(terms, active, ps) {
+function* running(terms, active, ps) {
   const byAddress = new Map(), extra = new Map();
   for (const a of active) if (a.address) byAddress.set(a.address, a);
+  yield* byAddress.values();
   for (const t of terms) if (!byAddress.has(t.address)) extra.set(t.address, t);
-  for (const p of ps) if (p.terminal && !byAddress.has(p.terminal))
-    byAddress.set(p.terminal, { ...extra.get(p.terminal), address: p.terminal, program: p.program });
-  for (const [id, t] of extra) if (id && !byAddress.has(id)) byAddress.set(id, t);
-  return byAddress.values();
+  for (const p of ps) if (p.terminal && !byAddress.has(p.terminal)) {
+    byAddress.set(p.terminal, true);
+    yield { ...extra.get(p.terminal), address: p.terminal, program: p.program };
+  }
+  for (const [id, t] of extra) if (id && !byAddress.has(id)) yield t;
 }
 
 const providerOf = (a) => (a ? ORDER.find((p) => PROVIDERS[p].is(a)) : undefined);
@@ -129,15 +131,19 @@ function fromLabel(terminal) {
 // Only keep decoded labels for the current terminal list. A reset needs no new label.
 const reports = [];
 let last;
+export function reportFor(terminal, index) {
+  const raw = terminal.labels?.[keys.quota], address = terminal.address, prev = reports[index];
+  return prev && prev.address === address && prev.raw === raw ? prev : { address, raw, entry: fromLabel(terminal) };
+}
+
 function entries(now, terms = terminals()) {
   const store = shared(keys.quota), saved = JSON.stringify(store);
   let changed = reports.length !== terms.length;
   reports.length = terms.length;
   terms.forEach((t, i) => {
-    const raw = t.labels?.[keys.quota], prev = reports[i];
-    if (prev && t.address === prev.address && raw === prev.raw) return;
-    reports[i] = { address: t.address, raw, entry: fromLabel(t) };
-    changed = true;
+    const report = reportFor(t, i);
+    if (reports[i] !== report) changed = true;
+    reports[i] = report;
   });
   if (!changed && last && now >= last.at && now < last.reset && saved === last.saved) return last.list;
 
@@ -270,8 +276,8 @@ export class Usage {
     if (!window()) return; // `herdr-app check` renders without a window.
     const now = Date.now();
     const fresh = new Set(), terms = terminals();
-    for (const t of terms) {
-      const e = fromLabel(t);
+    for (const [i, t] of terms.entries()) {
+      const e = reportFor(t, i).entry;
       if (e && now - e.at < FRESH_MS) fresh.add(`${machineOf(t.address)}|${e.provider}`);
     }
     const wanted = new Set(), reporting = new Set();

@@ -1,15 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import { mockHost } from "../../../test-support/host.mjs";
 
 export const spaces = () => [], panes = spaces, machines = () => machinesNow, window = () => ({ active: true });
 export const div = spaces, svg = spaces, h_flex = spaces, hc = spaces, exec = spaces;
 export const shared = spaces, setShared = spaces, watchFolder = spaces;
 let machinesNow = [];
-const hooks = registerHooks({ resolve(name, context, next) {
-  return ["herdr", "gpui-kit", "gpui-base"].includes(name)
-    ? { url: import.meta.url, shortCircuit: true } : next(name, context);
-} });
+const hooks = mockHost(import.meta.url);
 const ready = import("../spaces.js");
 globalThis.localStorage = { getItem: () => null };
 

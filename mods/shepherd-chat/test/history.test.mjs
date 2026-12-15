@@ -1,17 +1,14 @@
 import { test } from "node:test";
-import { registerHooks } from "node:module";
+import { mockHost } from "../../../test-support/host.mjs";
 import assert from "node:assert/strict";
 
-export class View {}
+export { View } from "../../../test-support/host.mjs";
 export const div = () => {}, svg = div, image = div, v_flex = div, h_flex = div;
 export const TextView = div, TextareaState = div, Textarea = div, ScrollHandle = div, Popover = div;
 export const agents = div, terminals = div, panes = div, spaces = div, layout = div, hc = div, exec = div;
 export const theme = div, shared = div, settings = div, window = div, home = div, appHome = div;
 export const nextCommand = div, notify = div, checking = div;
-const hooks = registerHooks({ resolve(name, context, next) {
-  return ["herdr", "gpui-kit", "gpui-base"].includes(name)
-    ? { url: import.meta.url, shortCircuit: true } : next(name, context);
-} });
+const hooks = mockHost(import.meta.url);
 const ready = import("../main.js");
 
 test("tool results and expanded rows expire with the 600-message history", async () => {

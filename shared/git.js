@@ -18,12 +18,17 @@ export async function status(exec, location, visit) {
   return { info, upstream };
 }
 
-export async function checkout(exec, location) {
-  const result = await status(exec, location);
-  if (!result.info) return result;
+export async function repository(exec, location) {
   const paths = await exec("git", ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir"], location);
   if (paths.code !== 0) throw Error(paths.stderr);
   const [top, repo] = paths.stdout.trimEnd().split("\n");
+  return { repo, linked: repo !== `${top}/.git` };
+}
+
+export async function checkout(exec, location) {
+  const result = await status(exec, location);
+  if (!result.info) return result;
+  const { repo, linked } = await repository(exec, location);
   const name = repo.endsWith("/.git") ? base(repo.slice(0, -5)) : base(repo).replace(/\.git$/, "");
-  return { repo, info: { ...result.info, name, repo: JSON.stringify([location.on, repo]), linked: repo !== `${top}/.git` } };
+  return { repo, info: { ...result.info, name, repo: JSON.stringify([location.on, repo]), linked } };
 }

@@ -1,7 +1,7 @@
 // Run with Node 24. Pass a checkout path to measure a different revision with the same host.
 import { Buffer } from "node:buffer";
 import { performance } from "node:perf_hooks";
-import { registerHooks } from "node:module";
+import { mockHost } from "../test-support/host.mjs";
 import { execFileSync } from "node:child_process";
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,7 +22,7 @@ for (let i = 0; i < count; i++) {
   rooms.push({ id: "s" + i, machine: "host", tabs: [{ id: tab }] });
 }
 let reads = 0;
-export class View {}
+export { View } from "../test-support/host.mjs";
 export const agents = () => (reads++, terms), terminals = agents, panes = () => (reads++, ps);
 export const spaces = () => (reads++, rooms), machines = () => [], focused = () => ({ terminal: "host/t0" });
 export const shared = key => store.get(key), setShared = (k,v) => store.set(k,v);
@@ -32,10 +32,7 @@ export const hc = layout, exec = layout, run = layout, watchFolder = layout;
 const el = new Proxy({}, { get: () => div });
 export function div() { return el; }
 export const h_flex = div, v_flex = div, svg = div, image = div;
-const mock = registerHooks({ resolve(name, context, next) {
-  return ["herdr", "gpui-kit", "gpui-base"].includes(name)
-    ? { url: import.meta.url, shortCircuit: true } : next(name, context);
-} });
+const mock = mockHost(import.meta.url);
 const load = file => import(pathToFileURL(resolve(root, "mods", file)));
 const quotaModule = load("shepherd-quota/main.js");
 export const TextView = div, TextareaState = div, Textarea = div, ScrollHandle = div, Popover = div;

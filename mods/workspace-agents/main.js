@@ -470,58 +470,25 @@ export default class Agents extends View {
     }
   }
 
-  snoozeMenu(t) {
-    const { address, status } = props().snoozeMenu;
+  choiceMenu(t, snooze) {
     const now = Date.now();
-    return v_flex()
-      .w_full()
-      .p(5)
-      .bg(t.popover)
-      .text_size(12.8)
-      .child(div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).child("Snooze until"))
-      .children(snoozeChoices(now).map((c) => h_flex()
-        .id(`snooze-${c.id}`)
-        .h(31)
-        .px(8)
-        .gap(9)
-        .rounded(7)
-        .items_center()
-        .text_color(t.foreground)
-        .hover((el) => el.bg(t.hover))
+    const choices = snooze ? snoozeChoices(now) : SORTS;
+    const selected = snooze ? null : sortOf().id;
+    const icon = (name, color) => svg(`mods/workspace-chrome/${name}.svg`).size(14).flex_none().text_color(color);
+    return v_flex().w_full().p(5).bg(t.popover).text_size(12.8)
+      .child(div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).child(snooze ? "Snooze until" : "Sort agents"))
+      .children(choices.map(c => h_flex().id(`${snooze ? "snooze" : "sort"}-${c.id}`)
+        .h(31).px(8).gap(9).rounded(7).items_center().text_color(t.foreground)
+        .hover(el => el.bg(t.hover))
         .on_click(() => {
-          this.setSnooze(address, { until: c.until, from: status, at: now });
+          if (snooze) this.setSnooze(snooze.address, { until: c.until, from: snooze.status, at: now });
+          else setShared("agents.sort", c.id);
           closeOverlay(props().overlay);
         })
+        .when(!snooze, el => el.child(icon(c.icon, t.muted)))
         .child(div().flex_1().child(c.label))
-        .child(div().text_size(11).text_color(t.dim).child(until(c.until, now).replace("until ", "")))));
-  }
-
-  // ---- rows --------------------------------------------------------------
-
-  sortMenu(t) {
-    const on = sortOf().id;
-    return v_flex()
-      .w_full()
-      .p(5)
-      .bg(t.popover)
-      .text_size(12.8)
-      .child(div().px(8).pt(4).pb(6).text_size(11).text_color(t.dim).child("Sort agents"))
-      .children(SORTS.map((s) => h_flex()
-        .id(`sort-${s.id}`)
-        .h(31)
-        .px(8)
-        .gap(9)
-        .rounded(7)
-        .items_center()
-        .text_color(t.foreground)
-        .hover((el) => el.bg(t.hover))
-        .on_click(() => {
-          setShared("agents.sort", s.id);
-          closeOverlay(props().overlay);
-        })
-        .child(svg(`mods/workspace-chrome/${s.icon}.svg`).size(14).flex_none().text_color(t.muted))
-        .child(div().flex_1().child(s.label))
-        .when(s.id === on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(14).flex_none().text_color(t.foreground)))));
+        .when(Boolean(snooze), el => el.child(div().text_size(11).text_color(t.dim).child(until(c.until, now).replace("until ", ""))))
+        .when(c.id === selected, el => el.child(icon("check", t.foreground)))));
   }
 
   peek(addr) {
@@ -597,50 +564,26 @@ export default class Agents extends View {
       .child(div().max_w(99).truncate().child(badge.text));
   }
 
-  hoverButton(t, id, iconName, tip, action) {
-    return div()
-      .id(id)
-      .flex_none()
-      .p(2)
-      .rounded(4)
-      .text_color(t.dim)
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover).text_color(t.foreground))
+  hoverButton(t, id, iconName, tip, action, pin = null) {
+    const button = pin === null ? div().p(2).rounded(4) : div().size(20).flex().items_center().justify_center().rounded(5)
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation());
+    return button.id(id).flex_none().text_color(pin ? t.foreground : t.dim).cursor_pointer()
+      .hover(s => s.bg(pin === null ? t.hover : t.input ?? t.border).text_color(t.foreground))
       .tooltip(tip)
       .on_click((_e, cx) => {
         cx.stop_propagation();
         action();
-        // The row moves away from under the pointer, and no hover-out comes.
+        // Moving the row away from the pointer skips hover-out.
         this.hovered = null;
         cx.notify();
       })
       .child(svg(`mods/workspace-chrome/${iconName}.svg`).size(13));
   }
 
-  // Over the row's icon, while hovered: pins or unpins its terminal. Closing lives in
-  // the row's right-click menu, so it is not one stray click away.
-  pinButton(t, key, terminal, isPinned) {
-    return div()
-      .id(`pin-${key}`)
-      .size(20)
-      .flex_none()
-      .flex()
-      .items_center()
-      .justify_center()
-      .rounded(5)
-      .text_color(isPinned ? t.foreground : t.dim)
-      .cursor_pointer()
-      .hover((s) => s.bg(t.input ?? t.border).text_color(t.foreground))
-      .tooltip(isPinned ? "Unpin" : "Pin to the top")
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => {
-        cx.stop_propagation();
-        run("terminal.pin", { terminal, pinned: !isPinned });
-        // The row moves away from under the pointer, and no hover-out comes.
-        this.hovered = null;
-        cx.notify();
-      })
-      .child(svg(`mods/workspace-chrome/${isPinned ? "pin-off" : "pin"}.svg`).size(13));
+  pinOverlay(t, key, terminal, pinned) {
+    return div().absolute().left(6).top(0).bottom(0).w(20).flex().items_center()
+      .child(this.hoverButton(t, `pin-${key}`, pinned ? "pin-off" : "pin", pinned ? "Unpin" : "Pin to the top",
+        () => run("terminal.pin", { terminal, pinned: !pinned }), Boolean(pinned)));
   }
 
   // Right-click on a row: the tab menu for the row's tab, as the tabs bar opens it.
@@ -685,9 +628,22 @@ export default class Agents extends View {
       .when(st && st !== "idle", (el) => el.child(this.status(t, { status: st }, true)));
   }
 
-  // A plain terminal: as tall as an agent's row, its tab (and pane name) over what
-  // runs in it and its folder. No status; on hover, pin over the icon on the left, as
-  // an agent's row. Right-click for its tab's menu.
+  paneRow(t, ctx, { id, key, pane, tab, terminal, grouped, tooltip, focused }) {
+    return h_flex().id(id).relative().mt(2).px(8)
+      .when(grouped, el => el.ml(12))
+      .h(28).flex_none().rounded(7).items_center().gap(8)
+      .when(Boolean(tooltip), el => el.tooltip(tooltip))
+      .when(focused, el => el.bg(t.selected))
+      .cursor_pointer().hover(s => s.bg(t.hover))
+      .on_hover((on, cx) => {
+        if (on) this.hovered = key;
+        else if (this.hovered === key) this.hovered = null;
+        cx.notify();
+      })
+      .on_click(() => run("pane.focus", { pane }))
+      .on_mouse_down("right", this.rowMenu(ctx, tab, pane, terminal));
+  }
+
   terminalRow(t, p, ctx, at = "", grouped = false) {
     const key = `${at}pane-${p.pane}`;
     const terminal = ctx.terminalByAddress.get(p.terminal);
@@ -701,36 +657,15 @@ export default class Agents extends View {
     const hovered = this.hovered === key;
     const pic = icon(p.program, 16, t.dim) ?? div().size(16).flex_none().flex().items_center().justify_center()
       .rounded(4).border(1.5).border_color(t.input).text_size(7.5).font_bold().text_color(t.dim).child(">_");
-    return h_flex()
-      .id(`tm-${at}${p.pane}`)
-      .relative()
-      .mt(2)
-      .px(8)
-      .when(grouped, (el) => el.ml(12))
-      .h(28)
-      .flex_none()
-      .rounded(7)
-      .items_center()
-      .gap(8)
-      .when(Boolean(second), (el) => el.tooltip(second))
-      .when(ctx.focusedPane === p.pane, (el) => el.bg(t.selected))
-      .cursor_pointer()
-      .hover((s) => s.bg(t.hover))
-      .on_hover((on, cx) => {
-        if (on) this.hovered = key;
-        else if (this.hovered === key) this.hovered = null;
-        cx.notify();
-      })
-      .on_click(() => run("pane.focus", { pane: p.pane }))
-      .on_mouse_down("right", this.rowMenu(ctx, p.tab, p.pane, p.terminal))
+    return this.paneRow(t, ctx, {
+      id: `tm-${at}${p.pane}`, key, pane: p.pane, tab: p.tab, terminal: p.terminal,
+      grouped, tooltip: second, focused: ctx.focusedPane === p.pane,
+    })
       .child(hovered && p.terminal ? div().size(16).flex_none() : pic)
       .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(firstLine))
       .when(Boolean(badge), (el) => el.child(this.badgePill(t, `badge-${key}`, badge)))
       .child(div().w(14).flex_none())
-      .when(hovered && Boolean(p.terminal), (el) => el.child(
-        div().absolute().left(6).top(0).bottom(0).w(20).flex().items_center()
-          .child(this.pinButton(t, key, p.terminal, isPinned)),
-      ));
+      .when(hovered && Boolean(p.terminal), el => el.child(this.pinOverlay(t, key, p.terminal, isPinned)));
   }
 
   // A header's 20px icon button (a space's or a machine's + and fold): its own hover,
@@ -926,8 +861,8 @@ export default class Agents extends View {
 
   render(cx) {
     const t = theme();
-    if (props()?.sortMenu) return this.sortMenu(t);
-    if (props()?.snoozeMenu) return this.snoozeMenu(t);
+    const popup = props();
+    if (popup?.sortMenu || popup?.snoozeMenu) return this.choiceMenu(t, popup.snoozeMenu);
     const collapsed = narrow();
     const sort = sortOf();
     let list = agents();
@@ -1059,28 +994,10 @@ export default class Agents extends View {
       const badge = badgeFor(terminal, ctx.gitFor(pane));
       const hovered = this.hovered === hk;
       const forced = subs.some((s) => kidStatus(s.t, this.listed) === "blocked");
-      return h_flex()
-        .id(`ag-${hk}`)
-        .relative()
-        .mt(2)
-        .px(8)
-        .when(grouped, (el) => el.ml(12))
-        .h(28)
-        .flex_none()
-        .rounded(7)
-        .items_center()
-        .gap(8)
-        .when(Boolean(other), (el) => el.tooltip(other))
-        .when(a.focused, (el) => el.bg(t.selected))
-        .cursor_pointer()
-        .hover((s) => s.bg(t.hover))
-        .on_hover((on, cx) => {
-          if (on) this.hovered = hk;
-          else if (this.hovered === hk) this.hovered = null;
-          cx.notify();
-        })
-        .on_click(() => run("pane.focus", { pane: a.pane }))
-        .on_mouse_down("right", this.rowMenu(ctx, a.tab, a.pane, a.address))
+      return this.paneRow(t, ctx, {
+        id: `ag-${hk}`, key: hk, pane: a.pane, tab: a.tab, terminal: a.address,
+        grouped, tooltip: other, focused: a.focused,
+      })
         .when(Boolean(pic), el => el.child(div().id(`agent-fold-${hk}`).size(16).flex_none()
           .when(subs.length > 0 && !forced, el => el.on_click((_e, cx) => {
             cx.stop_propagation();
@@ -1107,10 +1024,7 @@ export default class Agents extends View {
                 props: { snoozeMenu: { address: a.address, status: a.status } },
               }))),
         ))
-        .when(hovered && Boolean(a.address), (el) => el.child(
-          div().absolute().left(6).top(0).bottom(0).w(20).flex().items_center()
-            .child(this.pinButton(t, `ag-${hk}`, a.address, isPinned)),
-        ))
+        .when(hovered && Boolean(a.address), el => el.child(this.pinOverlay(t, `ag-${hk}`, a.address, isPinned)))
         .child(h_flex().h(20).flex_none().items_center()
           .when(hovered, el => el.opacity(0))
           .child(this.status(t, a, byPriority && !isPinned && !snooze)));

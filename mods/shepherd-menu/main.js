@@ -7,6 +7,7 @@
 // Shepherd additions: concise agent copy actions and inline terminal badges.
 //   - target.withTab (the sidebar's pane rows) adds the pane's tab: Rename tab, Close tab.
 
+import { repository } from "./git.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, agents, exec, hc, notify } from "herdr";
@@ -17,46 +18,31 @@ function place(s) {
   return panes().find((p) => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
 }
 
-// A space's checkout: "main" (a repo's own), "linked" (a worktree), or null.
-async function checkout(folder, on) {
-  const top = await exec("git", ["rev-parse", "--show-toplevel"], { cwd: folder, on });
-  const common = await exec("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: folder, on });
-  if (top.code !== 0 || common.code !== 0) return null;
-  return common.stdout.trim() === `${top.stdout.trim()}/.git` ? "main" : "linked";
-}
-
-// One terminal, as an agent on any machine can find it again.
-function terminalFacts(address) {
-  const term = terminals().find((t) => t.address === address);
-  const pane = panes().find((p) => p.terminal === address);
-  const agent = agents().find((a) => a.address === address);
-  const tab = spaces().flatMap(s => s.tabs ?? []).find(t => t.id === (pane?.tab ?? agent?.tab));
-  return {
-    address,
-    taskName: term?.labels?.["shepherd.pane-name"] || tab?.name || pane?.name || agent?.program?.name || pane?.program?.name || term?.program?.name || "Terminal",
-    folder: pane?.cwd ?? term?.foreground?.cwd ?? term?.cwd ?? null,
-  };
-}
-
-function agentBlock(f) {
-  return [f.taskName, f.address, f.folder].filter(Boolean).join(" — ");
-}
-
-// Copy rows for a terminal or every terminal in a tab.
-function copyItems(addresses) {
-  const facts = [...new Set(addresses)].map(terminalFacts);
-  if (facts.length === 0) return [];
-  const list = [];
-  const folders = [...new Set(facts.map((x) => x.folder).filter(Boolean))];
-  if (folders.length) list.push([folders.length === 1 ? "Copy folder" : "Copy folders", "copy", { text: folders.join("\n") }]);
-  list.push([facts.length === 1 ? "Copy address" : "Copy addresses", "copy", { text: facts.map((x) => x.address).join("\n") }]);
-  list.push(["Copy for agent", "copy", { text: facts.map(agentBlock).join("\n") }]);
+function terminalItems(addresses, all, visible) {
+  if (!addresses.length) return [];
+  const byAddress = new Map(all.map(t => [t.address, t]));
+  const byAgent = new Map(agents().map(a => [a.address, a]));
+  const tabs = new Map(spaces().flatMap(s => s.tabs ?? []).map(t => [t.id, t]));
+  const byTerminal = new Map();
+  for (const pane of visible) if (!byTerminal.has(pane.terminal)) byTerminal.set(pane.terminal, pane);
+  const folders = new Set(), lines = [], list = [];
+  for (const address of addresses) {
+    const term = byAddress.get(address), agent = byAgent.get(address), pane = byTerminal.get(address);
+    const tab = tabs.get(pane?.tab ?? agent?.tab);
+    const name = term?.labels?.["shepherd.pane-name"] || tab?.name || pane?.name ||
+      agent?.program?.name || pane?.program?.name || term?.program?.name || "Terminal";
+    const folder = pane?.cwd ?? term?.foreground?.cwd ?? term?.cwd;
+    if (folder) folders.add(folder);
+    lines.push([name, address, folder].filter(Boolean).join(" — "));
+    if (addresses.length === 1) {
+      const current = term?.labels?.["shepherd.badge"] ?? "";
+      list.push([current ? "Edit badge…" : "Set badge…", "badge", { address, current }]);
+    }
+  }
+  if (folders.size) list.push([folders.size === 1 ? "Copy folder" : "Copy folders", "copy", { text: [...folders].join("\n") }]);
+  list.push([addresses.length === 1 ? "Copy address" : "Copy addresses", "copy", { text: addresses.join("\n") }]);
+  list.push(["Copy for agent", "copy", { text: lines.join("\n") }]);
   return list;
-}
-
-function badgeItem(address) {
-  const current = terminals().find((t) => t.address === address)?.labels?.["shepherd.badge"] ?? "";
-  return [[current ? "Edit badge…" : "Set badge…", "badge", { address, current }]];
 }
 
 function items(p, git) {
@@ -72,7 +58,8 @@ function items(p, git) {
       const toProgram = term?.labels?.["herdr.right-click"] === "program";
       // A terminal shown outside a tab (a layout terminal block, a window) has
       // no pane to split, zoom or close: its pane is the block's id.
-      const pane = panes().find((x) => x.pane === tg.pane);
+      const visible = panes();
+      const pane = visible.find((x) => x.pane === tg.pane);
       const inTab = Boolean(pane);
       const tabId = tg.tab ?? pane?.tab;
       return [
@@ -93,19 +80,18 @@ function items(p, git) {
           : []),
         ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal: term.address }]] : []),
         ...(tg.withTab && tabId ? [["Rename tab", "tab.rename", { id: tabId }]] : []),
-        ...(term ? badgeItem(term.address) : []),
-        ...copyItems(term ? [term.address] : []),
+        ...(term ? terminalItems([term.address], all, visible) : []),
         ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
         ...(tg.withTab && tabId ? [["Close tab", "tab.close", { id: tabId }]] : []),
       ];
     }
     case "tab": {
-      const addresses = [...new Set(panes().filter((x) => x.tab === tg.id && x.terminal).map((x) => x.terminal))];
+      const visible = panes();
+      const addresses = [...new Set(visible.filter((x) => x.tab === tg.id && x.terminal).map((x) => x.terminal))];
       return [
         ["Rename", "tab.rename", { id: tg.id }],
         ["New tab", "tab.new", { space: tg.space }],
-        ...(addresses.length === 1 ? badgeItem(addresses[0]) : []),
-        ...copyItems(addresses),
+        ...terminalItems(addresses, terminals(), visible),
         ["Close", "tab.close", { id: tg.id }],
       ];
     }
@@ -135,11 +121,11 @@ function menuIcon(command, args) {
 }
 
 // The key bound to a command, for the hint on the right.
-function shortcut(name, args) {
+function shortcut(bindings, name, args) {
   if (name === "copy") return "";
   // `pane.split:right` binds pane.split with { direction: "right" }.
   const value = args && Object.values(args)[0];
-  const k = keys().find((b) => b.section === "global" && (b.action === name || b.action === `${name}:${value}`));
+  const k = bindings.find((b) => b.section === "global" && (b.action === name || b.action === `${name}:${value}`));
   return k ? k.keys : "";
 }
 
@@ -164,13 +150,13 @@ export default class Menu extends View {
     const folder = space && place(space);
     if (folder)
       cx.spawn(async (cx) => {
-        this.git = await checkout(folder, space.machine).catch(() => null);
+        this.git = await repository(exec, { cwd: folder, on: space.machine })
+          .then(r => r.linked ? "linked" : "main", () => null);
         cx.notify();
       });
   }
 
-  choose(i, cx) {
-    const it = items(props(), this.git)[i];
+  choose(it, cx) {
     if (!it) return;
     if (it[1] === "badge") {
       this.badge = { ...it[2], error: null };
@@ -227,7 +213,8 @@ export default class Menu extends View {
 
   render(cx) {
     const t = theme();
-    const list = items(props(), this.git);
+    const list = this.badge ? [] : items(props(), this.git);
+    const bindings = this.badge ? [] : keys();
     return v_flex()
       .id("menu")
       .track_focus(this.handle)
@@ -246,7 +233,7 @@ export default class Menu extends View {
         }
         if (e.key === "down") this.at = (this.at + 1) % list.length;
         else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
-        else if (e.key === "enter") this.choose(this.at, cx);
+        else if (e.key === "enter") this.choose(list[this.at], cx);
         else if (e.key === "escape") closeOverlay(props().overlay);
         else return;
         cx.notify();
@@ -266,10 +253,10 @@ export default class Menu extends View {
             .text_color(t.foreground)
             .when(i === this.at, (el) => el.bg(t.selected))
             .hover((s) => s.bg(t.hover))
-            .on_click((_e, cx) => this.choose(i, cx))
+            .on_click((_e, cx) => this.choose(it, cx))
             .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
             .child(div().flex_1().child(it[0]))
-            .child(div().text_size(11).text_color(t.dim).child(shortcut(it[1], it[2])))),
+            .child(div().text_size(11).text_color(t.dim).child(shortcut(bindings, it[1], it[2])))),
         ),
       );
   }

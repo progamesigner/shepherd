@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { registerHooks } from "node:module";
+import { mockHost, clicks, elements } from "../../../test-support/host.mjs";
 import * as parse from "../parse.js";
 
 // Render the real mod with a tiny host that records text, button clicks and requests.
-const data = new Map(), clicks = new Map(), calls = [], tasks = [];
+const data = new Map(), calls = [], tasks = [];
 let all = false, fail = false, lines = [], programs = [];
-export class View {}
+export { View } from "../../../test-support/host.mjs";
 export const props = () => ({ all }), window = () => true, theme = () => ({});
 export const shared = k => data.get(k), setShared = (k, v) => data.set(k, v);
 export const agents = () => programs, terminals = agents, panes = () => [], machines = panes, spaces = panes;
@@ -26,22 +26,8 @@ export async function exec(_, args, { on }) {
     plan_type: "max", five_hour: { utilization: 12, resets_at: Date.now() + 4 * 3600000 },
   } }) };
 }
-export function div() {
-  let id;
-  const el = new Proxy({}, { get: (_, key) => (...args) => {
-    if (key === "id") id = args[0];
-    if (key === "on_click") clicks.set(id, args[0]);
-    if (key === "child" && typeof args[0] === "string") lines.push(args[0]);
-    if (key === "when" && args[0]) args[1](el);
-    return el;
-  } });
-  return el;
-}
-export const h_flex = div, v_flex = div, svg = div, image = div;
-const hooks = registerHooks({ resolve(name, context, next) {
-  return ["herdr", "gpui-kit", "gpui-base"].includes(name)
-    ? { url: import.meta.url, shortCircuit: true } : next(name, context);
-} });
+export const { div, h_flex, v_flex, svg, image } = elements(value => lines.push(value));
+const hooks = mockHost(import.meta.url);
 const cx = { timer: { every() {} }, focus_handle: () => ({ focus() {} }), notify() {}, spawn: fn => tasks.push(fn(cx)) };
 const ready = import("../main.js");
 
