@@ -31,7 +31,7 @@ For the CLI, put `~/.local/bin` on your `PATH` and run `shepherd --help`. Report
 3. Open **Project** to inspect files and Git changes. Choose **Chat** to read the selected agent's conversation.
 4. Click the grid at the bottom of the sidebar to see all machines. Press **Esc** to leave the built-in Overview.
 
-The workspace works before you configure reporting. To see model and context details, [connect your agent](docs/INTEGRATIONS.md). Click the quota in the sidebar to see the accounts Shepherd knows about.
+The workspace works before you configure reporting. To see model and context details, [connect your agent](docs/integrations.md). Click the quota in the sidebar to see the accounts Shepherd knows about.
 
 ## Independent screens
 
@@ -46,13 +46,13 @@ Raven's Rest and Maestro are separate mods. Opening a screen keeps your current 
 
 | I want to… | Read |
 | --- | --- |
-| Organize tabs, preview a file or capture a simulator | [Workspace guide](docs/WORKSPACE.md) |
-| Find waiting agents, reply or hand off work | [Built-in Overview](docs/OVERVIEW.md) |
-| Set up status lines, hooks or quota refresh | [Agent setup and CLI](docs/INTEGRATIONS.md) |
-| Trace a command or find the code behind a view | [Architecture](docs/ARCHITECTURE.md) and [mod IDs](docs/ARCHITECTURE.md#match-a-view-to-its-mod) |
-| Build a panel, a screen or an independent mod | [Extending Shepherd](EXTENDING.md) |
-| Check a label, field or unit | [Data reference](docs/DATA.md) |
-| Run tests or compare performance | [Tests and benchmarks](bench/README.md) |
+| Organize tabs, preview a file or capture a simulator | [Workspace guide](docs/workspace.md) |
+| Find waiting agents, reply or hand off work | [Built-in Overview](docs/overview.md) |
+| Set up status lines, hooks or quota refresh | [Agent setup and CLI](docs/integrations.md) |
+| Trace a command or find the code behind a view | [Architecture](docs/architecture.md) and [mod IDs](docs/architecture.md#match-a-view-to-its-mod) |
+| Build a panel, a screen or an independent mod | [Extending Shepherd](docs/extending.md) |
+| Check a label, field or unit | [Data reference](docs/data.md) |
+| Run tests or compare performance | [Tests and benchmarks](docs/benchmarks.md) |
 
 ## Labels
 
@@ -62,4 +62,4 @@ Agents and scripts can name a pane or set a badge with `hc label`. For example, 
 hc label "$HC_TERMINAL_ID" 'shepherd.pane-name=api'
 ```
 
-Set the value to an empty string to clear it. See the [label reference](docs/DATA.md#terminal-labels) for the other names.
+Set the value to an empty string to clear it. See the [label reference](docs/data.md#terminal-labels) for the other names.

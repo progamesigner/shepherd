@@ -1,6 +1,6 @@
 # How Shepherd fits together
 
-[Home](../README.md) · [Build a mod](../EXTENDING.md) · [Data reference](DATA.md)
+[Home](../README.md) · [Build a mod](extending.md) · [Data reference](data.md)
 
 Start with two questions. Which machine knows the answer? How long should the screen remember it?
 
@@ -12,7 +12,7 @@ An agent knows its own model and context. The computer running Herdr App knows w
 | --- | --- | --- |
 | Agent machine | Read status line input, handle hooks and write terminal labels through `hc` | [CLI dispatcher](../bin/shepherd) and [helpers](../libexec/shepherd) |
 | Viewing computer | Arrange the sidebar, active tab and right panel | [Layout](../layouts/Shepherd.json) and [toolbar](../mods/shepherd-tabs/main.js) |
-| Inside a mod | Read labels, combine records or publish results for other views | [Data readers](../shared/data.js) and [producers](../EXTENDING.md#reuse-a-producer) |
+| Inside a mod | Read labels, combine records or publish results for other views | [Data readers](../shared/data.js) and [producers](extending.md#reuse-a-producer) |
 | During installation | Copy links as ordinary files so each mod can load its own imports | [Installer](../install.sh) |
 
 The same computer can play both roles. A remote agent can report through herdr-core without a local copy of the layout. A viewer can show terminal names and states even when an agent has no reporting hook.
@@ -62,6 +62,6 @@ Each link opens the mod's entry point. The two previews have different owners.
 | When to run Git and how to interpret its output | [Space scheduling](../mods/workspace-agents/spaces.js) and [Git reader](../shared/git.js) | [Data tests](../test/data.test.mjs) |
 | A provider's quota format | [Parser](../shared/parse.js) | [Quota tests](../mods/shepherd-quota/test) |
 | A conversation or its history limit | [Chat](../mods/shepherd-chat/main.js) and [transcript reader](../mods/shepherd-chat/reader.js) | [Chat tests](../mods/shepherd-chat/test) |
-| A button, screen or installer path | [Extension guide](../EXTENDING.md) | [Toolbar tests](../mods/shepherd-tabs/test) and [installation tests](../test/integration.test.mjs) |
+| A button, screen or installer path | [Extension guide](extending.md) | [Toolbar tests](../mods/shepherd-tabs/test) and [installation tests](../test/integration.test.mjs) |
 
 Edit the source under `shared/` for changes used by several mods. Reinstall the affected part to update the copies Herdr loads. Run `node --test` at the repository root. The tests simulate Herdr, so check visual changes in the app as well.

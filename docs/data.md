@@ -1,6 +1,6 @@
 # Shepherd data reference
 
-[Home](../README.md) · [Build a mod](../EXTENDING.md) · [How data moves](ARCHITECTURE.md#follow-one-usage-update)
+[Home](../README.md) · [Build a mod](extending.md) · [How data moves](architecture.md#follow-one-usage-update)
 
 Use [shared/data.js](../shared/data.js) to read an agent's data without loading a Shepherd view. It has no imports. Copy it next to your mod's entry point.
 

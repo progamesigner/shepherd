@@ -1,6 +1,6 @@
 # Agent setup and CLI
 
-[Home](../README.md) · [Data reference](DATA.md) · [Architecture](ARCHITECTURE.md)
+[Home](../README.md) · [Data reference](data.md) · [Architecture](architecture.md)
 
 Install the [CLI](../README.md#install) where the agent runs. For a remote agent, run the following checks in its terminal on the remote machine.
 
@@ -67,7 +67,7 @@ Click the sidebar quota to open **Usage**. A bar shows the percentage **left**. 
 
 Background checks cover running providers. If a report is stale, the machine holding the login can query the provider with `curl` and `jq`. Antigravity updates only through the reporter. OpenCode Go also needs `sqlite3` or Python 3. If the OpenCode login expired, open OpenCode to renew it.
 
-[Usage](../shared/usage.js) reads local sign-in data for Claude, Codex, Copilot or OpenCode. Provider endpoints are undocumented and can change. Connected clients can see account details included in [terminal labels](DATA.md#quota). Keep credentials, local caches and raw account data out of issue reports.
+[Usage](../shared/usage.js) reads local sign-in data for Claude, Codex, Copilot or OpenCode. Provider endpoints are undocumented and can change. Connected clients can see account details included in [terminal labels](data.md#quota). Keep credentials, local caches and raw account data out of issue reports.
 
 ## Command reference
 
@@ -76,7 +76,7 @@ Background checks cover running providers. If a report is stale, the machine hol
 | `shepherd report` | Agent's status line | Reads one JSON object from stdin and updates terminal labels. Identical input skips writes for five minutes. |
 | `shepherd statusline codex` | Codex configuration | Serves the footer over standard input and output. |
 | `shepherd hook copilot EVENT` | Copilot hook | Processes the named event and its input. |
-| `shepherd handoff ID TITLE` | Sending terminal | Records a [delivery](OVERVIEW.md#reply-or-send-work-elsewhere) on another terminal on the same core. Use a local ID such as `t7`. |
+| `shepherd handoff ID TITLE` | Sending terminal | Records a [delivery](overview.md#reply-or-send-work-elsewhere) on another terminal on the same core. Use a local ID such as `t7`. |
 | `shepherd open overview` | Viewing computer | Opens Raven's Rest or the built-in Overview. |
 | `shepherd open swarm` | Viewing computer | Opens Maestro when installed. |
 

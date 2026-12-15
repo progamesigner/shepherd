@@ -1,6 +1,6 @@
 # Built-in Overview
 
-[Home](../README.md) · [Workspace](WORKSPACE.md) · [Agent setup](INTEGRATIONS.md)
+[Home](../README.md) · [Workspace](workspace.md) · [Agent setup](integrations.md)
 
 Click the grid below the sidebar or choose **Open Overview**. With Raven's Rest installed, that action opens Raven's Rest instead. This guide describes Shepherd's built-in screen.
 
@@ -21,7 +21,7 @@ Icons move briefly when their state changes. Agents idle for over 30 minutes wit
 
 ## Catch up
 
-After more than a minute away, **While you were away** shows up to 30 changes, oldest first. Repeated work and completion cycles share one row. Click an event to open the agent. With no [event history](DATA.md#app-feeds), Overview shows only each agent's last change.
+After more than a minute away, **While you were away** shows up to 30 changes, oldest first. Repeated work and completion cycles share one row. Click an event to open the agent. With no [event history](data.md#app-feeds), Overview shows only each agent's last change.
 
 **Quota** lists accounts in order of urgency. Click one to highlight its agents. Click again or press **Esc** to clear the filter. The red quota button in the header flags accounts with less than 20% left.
 

@@ -1,6 +1,6 @@
 # Using the workspace
 
-[Home](../README.md) · [Built-in Overview](OVERVIEW.md) · [Agent setup](INTEGRATIONS.md)
+[Home](../README.md) · [Built-in Overview](overview.md) · [Agent setup](integrations.md)
 
 ## Find a terminal
 
@@ -23,7 +23,7 @@ Each row shows one badge. Clearing a custom badge restores the first available a
 3. Preview link
 4. Changed file count, then worktree
 
-Agents and scripts can [supply badges and links](DATA.md#terminal-labels). The viewing computer must be able to reach a badge's URL.
+Agents and scripts can [supply badges and links](data.md#terminal-labels). The viewing computer must be able to reach a badge's URL.
 
 ## Read the header
 
@@ -32,7 +32,7 @@ A single pane uses the toolbar for its name, folder, Git status, pull request an
 Double-click the pane name to rename it or its terminal ID to copy the address. Hover over the context bar for token counts, model, effort, fast mode, cache hits and quota details when available.
 
 - **Context** measures how much of the model's window you have used. The warning starts at 80%.
-- **Quota** measures how much you have left. A window below 30% appears beside the context bar. Click the sidebar quota for [all accounts](INTEGRATIONS.md#read-usage).
+- **Quota** measures how much you have left. A window below 30% appears beside the context bar. Click the sidebar quota for [all accounts](integrations.md#read-usage).
 
 ## Switch between terminal and chat
 
@@ -83,4 +83,4 @@ The toolbar's monitor button opens **Preview**, a panel of screenshots. Each spa
 }
 ```
 
-Preview keeps the latest six frames under `mods/shepherd-live/.cache` on the viewer. A [preview label](DATA.md#terminal-labels) can suggest a URL or device. Public URLs wait for your confirmation. Switching panes never starts a device.
+Preview keeps the latest six frames under `mods/shepherd-live/.cache` on the viewer. A [preview label](data.md#terminal-labels) can suggest a URL or device. Public URLs wait for your confirmation. Switching panes never starts a device.
