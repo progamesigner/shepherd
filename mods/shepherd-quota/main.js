@@ -16,7 +16,6 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, machines, spaces, run, theme, shared, setShared, openOverlay, closeOverlay, props, home, layout, updates } from "herdr";
 import { keys as dataKeys } from "./data.js";
-import { planName } from "./parse.js";
 import { Usage, PROVIDERS, ORDER, running, providerOf, machineOf, fromLabel, entries, who, left, elapsed, paceDelta, urgency } from "./usage.js";
 
 const STALE_MS = 30 * 60000; // older numbers are marked as such
@@ -181,7 +180,7 @@ export default class Quota extends View {
     const stale = now - e.at > STALE_MS;
     const open = this.expanded.has(e.key);
     const name = e.account?.email || e.account?.name || who(e);
-    const plan = planName(e.provider, e.plan) ?? PROVIDERS[e.provider]?.name ?? e.provider;
+    const plan = e.plan ?? PROVIDERS[e.provider]?.name ?? e.provider;
     const org = e.account?.org;
     const where = (e.machines ?? []).map((m) => m || "this computer").join(", ");
     const windowRows = [];
@@ -295,7 +294,7 @@ export default class Quota extends View {
         .child(providerIcon(t, top.e.provider, 14))
         .child(div().flex_none().font_medium().text_color(t.foreground).child(`${top.u.w.label} ${Math.round(topLeft)}% left`))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted)
-          .child(`${planName(top.e.provider, top.e.plan) || PROVIDERS[top.e.provider].name} · ${who(top.e)}`))
+          .child(`${top.e.plan || PROVIDERS[top.e.provider].name} · ${who(top.e)}`))
         .child(div().flex_none().text_color(t.muted).child([
           topLeft > 0 && topPace > 10 && "May run out early",
           top.u.w.resets && `↻ ${inTime(top.u.w.resets, now)}`,

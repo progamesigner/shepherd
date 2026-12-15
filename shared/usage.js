@@ -21,7 +21,8 @@ claude)
     token=$(security find-generic-password -s 'Claude Code-credentials' -w 2>/dev/null | jq -r '.claudeAiOauth.accessToken // empty' 2>/dev/null)
   fi
   [ -n "$token" ] || fail "no Claude Code login"
-  account=$(jq -c '.oauthAccount // {} | {id: .accountUuid, email: .emailAddress, org: .organizationName, tier: .organizationRateLimitTier}' "$conf" 2>/dev/null) || account='{}'
+  account=$(jq -c '.oauthAccount // {} | {id: .accountUuid, email: .emailAddress, org: .organizationName,
+        organizationType: .organizationType, seatTier: .seatTier, tier: .organizationRateLimitTier}' "$conf" 2>/dev/null) || account='{}'
   body=$(printf 'Authorization: Bearer %s\\n' "$token" | curl -fsS -m 15 -H @- -H 'anthropic-beta: oauth-2025-04-20' -H 'Accept: application/json' https://api.anthropic.com/api/oauth/usage 2>&1) || fail "$body"
   ;;
 codex)
@@ -126,19 +127,23 @@ function fromLabel(terminal) {
   };
 }
 
-// Every account, newest numbers first. A window past its reset starts again unused.
+// Status lines can have newer numbers but less plan information than the usage endpoint.
 function entries(now) {
   const byKey = new Map();
   const add = (e) => {
     if (!e) return;
     const old = byKey.get(e.key);
     const machines = [...new Set([...(old?.machines ?? []), ...(e.machines ?? [])])];
-    if (!old || e.at > old.at) byKey.set(e.key, { ...e, account: { ...old?.account, ...e.account }, machines });
-    else old.machines = machines;
+    const [latest, prior] = old && old.at >= e.at ? [old, e] : [e, old];
+    const sameOrg = !latest.account?.org || !prior?.account?.org || latest.account.org === prior.account.org;
+    const previous = sameOrg ? prior : null;
+    const account = { ...previous?.account, ...latest.account };
+    byKey.set(e.key, { ...latest, account, machines, plan: latest.plan ?? previous?.plan });
   };
   for (const e of Object.values(shared(keys.quota) ?? {})) add(e);
   for (const t of terminals()) add(fromLabel(t));
   for (const e of byKey.values()) {
+    e.plan = planName(e.provider, e.plan, e.account);
     e.windows = windowsOf(e).map((w) => (w.resets && w.resets <= now ? { ...w, used: null, resets: null, rolled: true } : w));
   }
   const rank = (p) => (ORDER.includes(p) ? ORDER.indexOf(p) : ORDER.length);
@@ -201,7 +206,7 @@ function publish() {
     users.get(key)?.push(a.address);
   }
   const out = list.map((e) => ({
-    key: e.key, provider: e.provider, name: PROVIDERS[e.provider]?.name ?? e.provider, plan: planName(e.provider, e.plan), who: who(e), at: e.at,
+    key: e.key, provider: e.provider, name: PROVIDERS[e.provider]?.name ?? e.provider, plan: e.plan, who: who(e), at: e.at,
     score: urgency(e, now)?.score ?? 101, users: users.get(e.key),
     windows: e.windows.map((w) => ({ label: w.label, left: left(w), resets: w.resets, span: w.span, out: runsOut(e.key, w, e.at, now) })),
   })).sort((a, b) => a.score - b.score);
@@ -254,6 +259,11 @@ export class Usage {
       }
     }
     if (manual) {
+      // A closed terminal can still have a signed-in account on its last machine.
+      for (const e of Object.values(shared(keys.quota) ?? {})) {
+        if (!PROVIDERS[e.provider]?.fallback) continue;
+        for (const machine of e.machines ?? []) wanted.add(`${machine}|${e.provider}`);
+      }
       this.refresh = { pending: new Set(wanted), updated: 0, waiting: reporting.size, failures: [] };
       this.progress();
     }
@@ -274,13 +284,11 @@ export class Usage {
             : out.account ?? {};
           const plan = provider === "copilot" ? out.usage.copilot_plan
             : out.usage.plan_type ?? out.usage.plan?.name ?? out.usage.plan ?? account.tier;
-          // Ultra can still report the Max family with the legacy 20x tier.
-          const ultra = provider === "claude" && plan === "max" && account.tier === "default_claude_max_20x";
           const e = {
             key: accountKey(provider, account, m),
             provider,
             account,
-            plan: ultra ? account.tier : typeof plan === "string" ? plan : null,
+            plan: typeof plan === "string" ? plan : null,
             windows,
             at: Date.now(),
             source: "usage endpoint",

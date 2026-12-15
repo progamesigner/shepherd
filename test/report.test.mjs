@@ -45,3 +45,10 @@ test("Claude reports its configured tier without duplicating it in account detai
   assert.equal(q.account.id, "a");
   assert.ok(!("tier" in q.account));
 });
+
+test("Claude retains the organization and seat separately from the limit tier", () => {
+  const q = quotaLabel({ rate_limits: { five_hour: { used_percentage: 7 } } },
+    { organizationType: "claude_team", seatTier: "team_tier_1", organizationRateLimitTier: "default_raven" });
+  assert.equal(q.account.organizationType, "claude_team");
+  assert.equal(q.account.seatTier, "team_tier_1");
+});

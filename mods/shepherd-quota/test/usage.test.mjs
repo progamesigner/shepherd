@@ -12,9 +12,16 @@ export const shared = k => data.get(k), setShared = (k, v) => data.set(k, v);
 export const agents = () => programs, terminals = agents, panes = () => [], machines = panes, spaces = panes;
 export const focused = () => null, layout = focused, updates = focused, run = focused;
 export const home = focused, openOverlay = focused, closeOverlay = focused;
-export async function exec(_, args) {
-  calls.push(args.at(-1));
+export async function exec(_, args, { on }) {
+  const provider = args.at(-1);
+  calls.push(on ? on + "/" + provider : provider);
   if (fail) throw Error("offline");
+  if (provider === "copilot") return { stdout: JSON.stringify({ usage: {
+    login: "dev", copilot_plan: "individual", quota_snapshots: { premium_interactions: { percent_remaining: 62 } },
+  } }) };
+  if (provider === "opencode") return { stdout: JSON.stringify({ account: { id: "dev" },
+    usage: { usage: { monthly: { percent: 76 } } },
+  }) };
   return { stdout: JSON.stringify({ account: { id: "me", tier: "default_claude_max_20x" }, usage: {
     plan_type: "max", five_hour: { utilization: 12, resets_at: Date.now() + 4 * 3600000 },
   } }) };
@@ -117,4 +124,72 @@ test("only fresh risks show a warning and it opens the compact details", async (
   render();
   assert.ok(!clicks.has("usage-warning"));
   assert.ok(lines.includes("1 account · 1 stale"));
+});
+
+test("a newer quota-only label keeps the same account's plan and seat", async () => {
+  const { default: Quota } = await ready;
+  data.clear();
+  const now = Date.now();
+  const saved = (id, tier, seatTier) => ({
+    key: "claude:" + id, provider: "claude", account: { id, tier, seatTier }, plan: tier,
+    machines: ["host"], at: now - 60000, windows: [],
+  });
+  setShared("shepherd.quota", {
+    personal: saved("personal", "default_claude_max_5x"),
+    work: saved("work", "default_raven", "team_tier_1"),
+  });
+  programs = ["personal", "work"].map(id => ({ address: "host/" + id, app: "claude", labels: {
+    "shepherd.quota": JSON.stringify({ provider: "claude", account: { id }, at: now, five_hour: { used: 12 } }),
+  } }));
+  all = false;
+  new Quota().init({}, cx);
+  const accounts = shared("shepherd.quota.accounts");
+  assert.deepEqual(accounts.map(a => a.plan).sort(), ["Claude Max", "Claude Team (Premium)"]);
+  assert.ok(accounts.every(a => a.windows[0].left === 88));
+  all = true;
+  const dialog = new Quota();
+  dialog.init({}, cx);
+  lines = [];
+  dialog.render(cx);
+  assert.ok(lines.includes("Claude Max"));
+  assert.ok(lines.includes("Claude Team (Premium)"));
+});
+
+test("Claude team seats take precedence over shared limit codes", () => {
+  assert.equal(parse.planName("claude", "default_raven"), "Claude Team");
+  assert.equal(parse.planName("claude", "default_claude_max_5x",
+    { organizationType: "claude_team", seatTier: "team_standard" }), "Claude Team (Standard)");
+  assert.equal(parse.planName("claude", "default_raven", { seatTier: "team_tier_1" }), "Claude Team (Premium)");
+  assert.equal(parse.planName("claude", "default_unknown"), null);
+});
+
+test("Refresh usage queries idle accounts on their last machine only on demand", async () => {
+  const { default: Quota } = await ready;
+  data.clear();
+  programs = [];
+  calls.length = 0;
+  fail = all = false;
+  const store = {};
+  for (const provider of ["copilot", "opencode"]) {
+    const key = provider + ":dev";
+    store[key] = { key, provider, machines: ["remote"], source: "usage endpoint",
+      at: Date.now() - 86400000, account: { id: "dev" }, windows: [] };
+  }
+  setShared("shepherd.quota", store);
+  const foot = new Quota();
+  foot.init({}, cx);
+  foot.render(cx);
+  assert.deepEqual(calls, []);
+  foot.usage.fallback(cx, true);
+  await Promise.all(tasks);
+  assert.deepEqual(calls.sort(), ["remote/copilot", "remote/opencode"]);
+  assert.equal(shared("shepherd.quota.status").message, "2 updated");
+  const accounts = shared("shepherd.quota.accounts");
+  assert.equal(accounts.find(a => a.provider === "copilot").windows[0].left, 62);
+  assert.equal(accounts.find(a => a.provider === "opencode").windows[0].left, 24);
+  programs = [{ address: "remote/t1", app: "copilot" }];
+  calls.length = 0;
+  foot.usage.fallback(cx, true);
+  await Promise.all(tasks);
+  assert.deepEqual(calls.sort(), ["remote/copilot", "remote/opencode"]);
 });
