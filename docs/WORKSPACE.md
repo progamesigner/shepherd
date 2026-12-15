@@ -1,0 +1,86 @@
+# Using the workspace
+
+[Home](../README.md) · [Built-in Overview](OVERVIEW.md) · [Agent setup](INTEGRATIONS.md)
+
+## Find a terminal
+
+Choose **Grouped by space** to see machines, spaces and their tabs. A space header shows the branch, commits ahead and behind, and uncommitted changes. Click **+** to add a tab or fold the space to see a count of hidden rows.
+
+Choose **Priority** to sort agents by urgency. Plain terminals appear below them. In either view, click a row to focus its pane. Use the chevron in the toolbar to switch tabs in the current space or drag them into a new order.
+
+| To… | Do this |
+| --- | --- |
+| Keep a terminal near the top | Hover over its icon and pin it. It stays in its space too. |
+| Come back to an agent later | Snooze it for an hour, until tonight or until tomorrow morning. It wakes early if it needs you or finishes. |
+| Copy details for another agent | Right-click and choose **Copy for agent**. Each line gives the task name, address and folder. Copying folders alone removes duplicates. |
+| Add a badge | Right-click the row. For a split tab, choose the pane. Enter up to 24 characters. |
+| Close a pane or tab | Right-click its row and choose the close action. |
+
+Each row shows one badge. Clearing a custom badge restores the first available automatic badge in this order.
+
+1. Issue, then pull or merge request with CI status
+2. CI status alone
+3. Preview link
+4. Changed file count, then worktree
+
+Agents and scripts can [supply badges and links](DATA.md#terminal-labels). The viewing computer must be able to reach a badge's URL.
+
+## Read the header
+
+A single pane uses the toolbar for its name, folder, Git status, pull request and agent details. Enable **Single pane header** to give it a separate header. Split tabs show a header on each pane.
+
+Double-click the pane name to rename it or its terminal ID to copy the address. Hover over the context bar for token counts, model, effort, fast mode, cache hits and quota details when available.
+
+- **Context** measures how much of the model's window you have used. The warning starts at 80%.
+- **Quota** measures how much you have left. A window below 30% appears beside the context bar. Click the sidebar quota for [all accounts](INTEGRATIONS.md#read-usage).
+
+## Switch between terminal and chat
+
+Click **Chat** or press <kbd>Ctrl</kbd> + <kbd>`</kbd> with the [default shortcut](../keys.json). The choice stays with this tab on this computer. Other clients still see the same terminal panes.
+
+Chat reads the agent's transcript on its machine. Type a message or answer a question from the agent. Sending an attachment to a remote agent copies the file to its machine first. Chat keeps the latest 600 messages and caches up to eight sessions, so save important drafts before cycling through many conversations.
+
+## Inspect a project
+
+**Project** follows the focused pane's folder. If the folder disappears, it falls back to the space's folder. The header shows the repository, branch and whether you're in a linked worktree.
+
+| Tab | What you can do |
+| --- | --- |
+| **Files** | Browse the folder tree, see added and removed lines, or press **/** to search. Switch from **git** to **disk** to include files Git doesn't list. |
+| **Changes** | Review uncommitted changes, the last commit or the branch. Send line comments to an agent or make a commit. |
+| **History** | Explore the repository's commit graph. |
+
+In **Files**, use arrow keys to move and **Esc** to leave search. Press **Space** or double-click to preview the selection. Press **Enter** or Ctrl-double-click to open it in a tab. Drag a file into a terminal or use the context menu to send an `@path` reference.
+
+Changes builds on [herdr-reviewer](https://github.com/vytasgavelis/herdr-reviewer) at `424ca3e`. History builds on [herdr-git-graph](https://github.com/rabeeh-ta/herdr-git-graph) at `b70e795` with update checks disabled. Both use the MIT license.
+
+## Preview a file
+
+The read-only file viewer follows your selection in **Files**. Press **Esc** to close the floating viewer. Use **⋯** to open a tab, copy the path, reveal a local file or download a remote file. Opening a remote file in the default app copies it here first.
+
+Markdown and JSON let you switch to raw text. CSV and TSV open as tables. Images fit the window. On macOS, the viewer also converts HEIC, AVIF, TIFF, PSD and JPEG 2000 with `sips` and displays the first 50 PDF pages with PDFKit. Unsupported binaries still offer file actions.
+
+The viewer watches local files and checks remote files every three seconds. It caches remote images and PDFs locally and transfers them again when their checksums change.
+
+## Preview a website or simulator
+
+The toolbar's monitor button opens **Preview**, a panel of screenshots. Each space remembers whether it's open. Pin a preview to keep it visible as you switch terminals.
+
+**Web** uses a fresh browser profile for each capture. Enter an HTTP or HTTPS URL, select **Local** or a connected machine, then press **Enter** or **Refresh**. A remote localhost URL goes through a temporary SSH tunnel to that port. Links to other local ports can fail.
+
+**Android** and **iOS** use a Mac. Choose **Start** to boot Pixel_36 or an iPhone simulator. Choose **Refresh** for an already running device. **Live** captures every three seconds and skips a tick if the previous capture is still running. Closing Preview leaves the device running. While the panel is open, `herdr-app do shepherd-live.ios` and `herdr-app do shepherd-live.android` capture the selected Mac's running device.
+
+### Capture requirements
+
+- Put Node.js on Herdr's `PATH`. For web pages, install Chrome or Edge, or point `SHEPHERD_BROWSER` to another Chromium executable.
+- For simulators, the selectable Mac names are `otter` and `raccoon`. For remote captures, set up OpenSSH with known hosts and authentication that works without a prompt. If a machine name differs from its SSH destination, map it in `~/.config/herdr-app/preview-hosts.json`. Unlisted names pass through unchanged.
+- On the Mac, install Xcode for iOS or the Android SDK under Homebrew or `~/Library/Android/sdk` for Android.
+
+```json
+{
+  "otter": "dev@my-mac",
+  "pod": "ubuntu@dev-pod"
+}
+```
+
+Preview keeps the latest six frames under `mods/shepherd-live/.cache` on the viewer. A [preview label](DATA.md#terminal-labels) can suggest a URL or device. Public URLs wait for your confirmation. Switching panes never starts a device.

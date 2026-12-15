@@ -1,22 +1,39 @@
 # Extending Shepherd
 
-## Choose where a view belongs
+[Home](README.md) · [Architecture](docs/ARCHITECTURE.md) · [Data reference](docs/DATA.md)
 
-**Independent screens** open over the workspace. Register a mod ID in [shared/screens.js](shared/screens.js). If the entry has an icon, the toolbar adds a button. Add a `shepherd-tabs.<id>` command to the [palette](mods/shepherd-tabs/mod.json). The button and command both call `openScreen`. To expose it in the CLI, add the ID to `shepherd open` and its help text in [bin/shepherd](bin/shepherd).
+Start with the smallest integration that gives your mod what it needs.
 
-Herdr resolves the mod on the viewing machine. Shepherd checks for its manifest and entry point on each open. The external mod owns its content, actions and dependencies. Only Overview has a fallback. A missing Maestro installation leaves the workspace unchanged and shows an installation hint.
+| Goal | Start here |
+| --- | --- |
+| Show agent data in your own mod | [Read terminal data](#read-terminal-data) |
+| Open a separate screen like Maestro | [Register a screen](#register-a-screen) |
+| Keep a tool beside the terminal | [Add a docked panel](#add-a-docked-panel) |
+| Build an inventory or collect your own updates | [Reuse a producer](#reuse-a-producer) |
 
-**Docked panels** stay with a space. Add a block under `panel-body.children` in [Shepherd.json](layouts/Shepherd.json). Its ID determines the saved selection and its position determines button order. For example, a mod installed as `build-log` can use this block.
+## Read terminal data
 
-```json
-{ "id": "build", "type": "block", "content": { "mod": "build-log" } }
+Copy [data.js](shared/data.js) and [agent.js](examples/agent.js) into your mod. Keep them in the same directory. Both work without a Shepherd layout or an active Shepherd view.
+
+Try this example in the repository root with Node 24.
+
+```sh
+node --input-type=module <<'JS'
+import { agentCard } from "./examples/agent.js";
+
+const terminal = {
+  address: "mac/t7",
+  status: "working",
+  labels: { "shepherd.session": JSON.stringify({ model: "Example", ctx: 40 }) }
+};
+const card = agentCard(terminal);
+console.log(card.id, card.state, card.model, card.context);
+JS
 ```
 
-To customize the button, add `"build": { "title": "Build log", "icon": "mods/build-log/log.svg" }` to the tabs block's `content.props.panels`. A docked mod needs to be installed wherever that layout is used.
+Expected output is `mac/t7 working Example 40`. Remove the label and the card still has the address and state. If the terminal has a program name, the card uses it when the model is missing.
 
-## Read data in an independent mod
-
-[shared/data.js](shared/data.js) has no imports. Copy it into a mod alongside [examples/agent.js](examples/agent.js). Pass a Herdr terminal, its space and Herdr's `shared` function to `agentCard`. The fourth argument accepts a replacement source. Omit `shared` to read terminal labels alone.
+Inside Herdr, pass the space and `shared` function to include quota windows and Git details when available.
 
 ```js
 import { shared, terminals } from "herdr";
@@ -27,23 +44,47 @@ export function cards(space, members) {
 }
 ```
 
-Keep the full terminal address, including the machine prefix. A missing or invalid JSON label reads as `null`. The [label reference](README.md#labels) describes the fields written by the CLI. These are the optional app feeds.
+Here `members` is a set of full terminal addresses. To use a different backend, pass a fourth argument with `session`, `accounts`, `accountFor` and `spaceGit` functions. The [data tests](test/data.test.mjs) show a replacement source.
 
-| Reader | Shared key | Value when available |
-| --- | --- | --- |
-| `accounts(shared)` | `shepherd.quota.accounts` | Accounts with provider, plan, users and windows. A window's `left` is a percentage or null when unknown. |
-| `events(shared)` | `shepherd.events` | State changes in recording order. Each has a terminal address `id`, state `s` and time `at` in milliseconds. |
-| `spaceGit(shared, id)` | `shepherd.spaces.git` | Branch, ahead, behind and dirty path count for a space, or null. |
+## Register a screen
 
-Lists default to empty. Match an account with `accountFor(accounts(shared), terminal.address)`. A value of zero means exhausted. Hide unknown values. For a plain Herdr fallback, use the terminal's program, status and title.
+A screen opens over the current workspace. The external mod owns the dialog's content, actions and dependencies. For example, the screen ID `swarm` opens the mod `maestro`.
+
+1. Install your mod on the viewing computer. Its directory under `~/.config/herdr-app/mods/` needs `mod.json` and `main.js`.
+2. Add an entry to [shared/screens.js](shared/screens.js). Use a stable `id` for the command, a `title` for people and the directory name for `mod`. Add an `icon` for a toolbar button.
+3. Add `shepherd-tabs.<id>` to the [command palette](mods/shepherd-tabs/mod.json). The button and command both call `openScreen`.
+4. For CLI access, add the ID to the `open` case and help text in [bin/shepherd](bin/shepherd).
+5. Reinstall the changed parts. Check that opening and closing the screen leaves the selected panel alone.
+
+Test the missing-mod case too. Overview falls back to `shepherd-overview` when `ravens-rest` is missing. Swarm shows an installation hint when `maestro` is missing.
+
+## Add a docked panel
+
+A panel stays beside the terminal. In [Shepherd.json](layouts/Shepherd.json), add a block to the `children` array of `panel-body`. This example assumes you installed a mod named `build-log`.
+
+```json
+{ "id": "build", "type": "block", "content": { "mod": "build-log" } }
+```
+
+The block's position sets the button order. Its ID identifies the saved selection. To customize the button, add this entry to the `panels` object under the tabs block's `content.props`.
+
+```json
+{ "build": { "title": "Build log", "icon": "mods/build-log/log.svg" } }
+```
+
+Install the panel mod wherever you use this layout. Reinstall the layout with `sh install.sh --app-only`, then switch spaces and check that each space remembers its selection.
 
 ## Reuse a producer
 
-Each Herdr mod reads files from its own directory. Source links under `mods/` point to one implementation under `shared/`. The installer follows the links and copies regular files. To use these modules elsewhere, copy their relative imports as well.
+A reader displays available data. A producer gathers or computes it. When another mod already publishes what you need, use the [app feeds](docs/DATA.md#app-feeds) to avoid repeating that work.
 
-- `inventory.js` and `data.js` join Herdr spaces, panes, terminals and agents. Advance `inventorySteps(spaces, panes, terminals, agents)` until it returns the maps `desks` and `sites`. It yields every 128 terminals so the caller can schedule another frame.
-- `journal.js` and `data.js` record state changes. Call `journal(localStorage, setShared)` once and pass the returned function the agent list and `Date.now()` on each update.
-- `git.js` exports `checkout(exec, { on, cwd })`. It reads Git status on the selected machine. The workspace list handles scheduling and publishes a summary by space.
-- `usage.js`, `parse.js` and `data.js` combine quota labels and provider responses. A single owner creates `new Usage(cx)` and calls its `update(cx)` during render. This can query logged-in providers. When Shepherd Quota is running, read its accounts feed to avoid duplicate requests.
+Herdr loads relative imports from each mod's directory. In this repository, links point to a single implementation in `shared/`. The installer follows those links. For a standalone mod, copy the listed files and keep their relative paths intact.
 
-Run `node --test` from the repository root. The tests use temporary homes, stand-in CLIs and a simulated Herdr host.
+| Files to copy | How to use them |
+| --- | --- |
+| [inventory.js](shared/inventory.js) and [data.js](shared/data.js) | Call `inventorySteps(spaces, panes, terminals, agents)`. Advance the iterator with `.next()` until `done` is true. Its final `value` holds the `desks` and `sites` maps. It yields every 128 terminals so you can resume on another frame. |
+| [journal.js](shared/journal.js) and [data.js](shared/data.js) | Call `journal(localStorage, setShared)` once. Pass the returned function your agent list and `Date.now()` on each update. |
+| [git.js](shared/git.js) | Await `checkout(exec, { on, cwd })` for Git status on the selected machine. For repository paths and worktree identity alone, await `repository(exec, { on, cwd })`. |
+| [usage.js](shared/usage.js), [parse.js](shared/parse.js) and [data.js](shared/data.js) | One view creates `new Usage(cx)` and calls its `update(cx)` during render. It can query signed-in providers. Use the accounts feed when Shepherd Quota is already running. |
+
+Run [the tests](bench/README.md#run-the-tests) from the repository root. For an independent mod, also try it in a layout where no Shepherd view is loaded.
