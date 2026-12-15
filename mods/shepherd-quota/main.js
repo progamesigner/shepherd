@@ -12,7 +12,7 @@
 import { findNode, icon, inTime } from "./ui.js";
 import * as host from "herdr";
 import * as fs from "fs/promises";
-import { openScreen } from "./screens.js";
+import { screens, installed, openScreen } from "./screens.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, machines, spaces, run, theme, shared, setShared, openOverlay, closeOverlay, props, home, layout, updates } from "herdr";
@@ -25,7 +25,6 @@ const STALE_MS = 30 * 60000; // older numbers are marked as such
 // machine-add mod.
 const ACTIONS = {
   settings: () => run("app.settings"),
-  overview: () => openScreen("overview", host, fs.exists),
   machines: () => run("mod.open", { name: "machine-add" }),
 };
 
@@ -98,6 +97,15 @@ export default class Quota extends View {
       return;
     }
     this.usage = new Usage(cx);
+    this.screens = [];
+    cx.spawn(async (cx) => {
+      for (const screen of screens) {
+        if (screen.button === "foot" && await installed(screen, host, fs.exists)) {
+          this.screens.push(screen);
+          cx.notify();
+        }
+      }
+    });
   }
 
   // The provider's program icon from a running agent, else its initial.
@@ -289,13 +297,13 @@ export default class Quota extends View {
           ])));
   }
 
-  footButton(t, id, tip, iconName, label, action) {
+  footButton(t, id, tip, iconPath, label, action) {
     return h_flex().id(id).h(28).px(label ? 8 : 0).when(!label, (el) => el.w(28).justify_center()).gap(8).flex_none().items_center().rounded(6)
       .text_size(12.5).text_color(t.muted).cursor_pointer()
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .tooltip(tip)
       .on_click(() => action())
-      .child(svg(`mods/shepherd-quota/icons/${iconName}.svg`).size(15))
+      .child(svg(iconPath).size(15))
       .when(Boolean(label), (el) => el.child(label));
   }
 
@@ -366,9 +374,9 @@ export default class Quota extends View {
     }
     if (all) return this.usageWindow(t, list, now);
     this.usage.update(cx);
-    // The rail (a sidebar under 160 px): the quota's icon, then the two buttons side by side.
+    // The rail (a sidebar under 160 px): the quota's icon, then the buttons side by side.
     const narrow = (findNode(layout(), "sidebar")?.size?.px ?? 268) < 160;
-    const settings = this.footButton(t, "settings", "Settings", "settings", null, ACTIONS.settings).relative()
+    const settings = this.footButton(t, "settings", "Settings", "mods/shepherd-quota/icons/settings.svg", null, ACTIONS.settings).relative()
       .when(narrow, (el) => el.w(22))
       .when(Boolean(updates()?.app?.ready), (el) => el.child(div().absolute().top(4).right(4).size(5).rounded_full().bg(t.accent)));
     const line = narrow ? h_flex().flex_1().justify_center().child(focus.entry ? this.providerIcon(t, focus.entry.provider, 14) : focus.provider ? (icon(focus.program, 14, t.foreground) ?? this.providerIcon(t, focus.provider, 14)) : terminalIcon(t, 14))
@@ -408,7 +416,8 @@ export default class Quota extends View {
         .child(line))
       .child(h_flex().h(28).flex_none().items_center().gap(2).when(narrow, (el) => el.justify_center())
         .child(this.machineButton(t, narrow))
-        .child(this.footButton(t, "overview", "Overview", "overview", null, ACTIONS.overview).when(narrow, (el) => el.w(22)))
+        .children(this.screens.map(s => this.footButton(t, s.id, s.title, s.icon, null,
+          () => openScreen(s.id, host, fs.exists)).when(narrow, (el) => el.w(22))))
         .child(settings));
   }
 }

@@ -5,8 +5,7 @@ import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { shared, home, exec, window } from "herdr";
 
-// Context used, as the agent counts it: neutral, then red with a warning from WARN_AT,
-// as Overview's bar turns red below a fifth left.
+// Warn when the agent has used this percentage of its context.
 export const WARN_AT = 80;
 // A quota window shows in the header (and warns in the card) once this much of it is used.
 export const QUOTA_AT = 70;
@@ -67,7 +66,7 @@ export function contextCard(t, name, id, session, acct, now) {
       .child(h_flex().text_size(11.5).font_semibold().child("Limits").child(div().flex_1())
         .child(div().font_normal().text_color(t.dim).child(acct.name ?? "")))
       .children(windows.map((w) => {
-        // As Overview draws it: a bar of what is left, a tick at how much of its time is left.
+        // The bar shows remaining quota and the tick marks remaining time.
         const time = w.resets && w.span ? Math.max(0, Math.min(1, (w.resets - now) / w.span)) : null;
         const out = w.out && w.out > now ? w.out : null, low = w.left < 100 - QUOTA_AT;
         return v_flex().gap(4)

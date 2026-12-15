@@ -29,7 +29,7 @@ For the CLI, put `~/.local/bin` on your `PATH` and run `shepherd --help`. Report
 1. Select the **Shepherd** layout in Herdr App. Open a space with a terminal.
 2. Click a row in the sidebar to focus its pane. Choose **Priority** to bring agents waiting for you to the top.
 3. Open **Project** to inspect files and Git changes. Choose **Chat** to read the selected agent's conversation.
-4. Click the grid at the bottom of the sidebar to see all machines. Press **Esc** to leave the built-in Overview.
+4. If you installed [Raven's Rest](https://github.com/progamesigner/ravens-rest), click the raven at the bottom of the sidebar to see all machines.
 
 The workspace works before you configure reporting. To see model and context details, [connect your agent](docs/integrations.md). Click the quota in the sidebar to see the accounts Shepherd knows about.
 
@@ -37,7 +37,7 @@ The workspace works before you configure reporting. To see model and context det
 
 | Action in the command palette | CLI on the viewing computer | What opens |
 | --- | --- | --- |
-| **Open Overview** | `shepherd open overview` | Raven's Rest if installed, otherwise the built-in Overview |
+| **Open Overview** | `shepherd open overview` | Raven's Rest if installed, otherwise nothing happens |
 | **Open Agent Swarm** | `shepherd open swarm` | Maestro if installed, otherwise an installation hint |
 
 Raven's Rest and Maestro are separate mods. Opening a screen keeps your current Project or Preview panel in place. The CLI sends the action to a running Herdr App with Shepherd Tabs loaded.
@@ -47,7 +47,6 @@ Raven's Rest and Maestro are separate mods. Opening a screen keeps your current 
 | I want to… | Read |
 | --- | --- |
 | Organize tabs, preview a file or capture a simulator | [Workspace guide](docs/workspace.md) |
-| Find waiting agents, reply or hand off work | [Built-in Overview](docs/overview.md) |
 | Set up status lines, hooks or quota refresh | [Agent setup and CLI](docs/integrations.md) |
 | Trace a command or find the code behind a view | [Architecture](docs/architecture.md) and [mod IDs](docs/architecture.md#match-a-view-to-its-mod) |
 | Build a panel, a screen or an independent mod | [Extending Shepherd](docs/extending.md) |

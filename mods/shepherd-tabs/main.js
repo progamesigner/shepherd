@@ -365,7 +365,7 @@ export default class Tabs extends View {
         .when(Boolean(lonePane?.cwd) && !compact, el => el.child(div().min_w(0).truncate().child(folder(lonePane.cwd)))))
       .when(Boolean(lone && (lone.ctx !== null || lone.tight.length)), el => el.child(quota(t, lone)))
       .child(chooser())
-      .children(screens.filter(s => s.icon).map(s => button(s.id, svg(s.icon).size(15), s.title,
+      .children(screens.filter(s => s.button === "toolbar").map(s => button(s.id, svg(s.icon).size(15), s.title,
         () => openScreen(s.id, host, fs.exists))))
       .children(panels.map(p => panelButton(p.id, p.title, p.icon, compact)))
       .when(Boolean(chatTarget), el => el.child(this.chatButton(t, chatTarget, compact)))

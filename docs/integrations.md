@@ -76,8 +76,8 @@ Background checks cover running providers. If a report is stale, the machine hol
 | `shepherd report` | Agent's status line | Reads one JSON object from stdin and updates terminal labels. Identical input skips writes for five minutes. |
 | `shepherd statusline codex` | Codex configuration | Serves the footer over standard input and output. |
 | `shepherd hook copilot EVENT` | Copilot hook | Processes the named event and its input. |
-| `shepherd handoff ID TITLE` | Sending terminal | Records a [delivery](overview.md#reply-or-send-work-elsewhere) on another terminal on the same core. Use a local ID such as `t7`. |
-| `shepherd open overview` | Viewing computer | Opens Raven's Rest or the built-in Overview. |
+| `shepherd handoff ID TITLE` | Sending terminal | Records a handoff on another terminal on the same core. Use a local ID such as `t7`. |
+| `shepherd open overview` | Viewing computer | Opens Raven's Rest if installed. Otherwise the command does nothing. |
 | `shepherd open swarm` | Viewing computer | Opens Maestro when installed. |
 
 The [dispatcher](../bin/shepherd) lives in `~/.local/bin`. Its helpers live in `~/.local/libexec/shepherd`. Existing configurations can keep using `shepherd-report`, `shepherd-codex-statusline`, `shepherd-copilot-status` and `shepherd-handoff`.

@@ -34,6 +34,8 @@ A terminal label travels with the terminal. An app feed is available to mods in 
 | The right panel selected for a space | Project or Preview | The layout's `panel-body` stack and [panel list](../mods/shepherd-tabs/panels.js) |
 | The workspace behind a temporary screen | Raven's Rest or Maestro | [Screen registry](../shared/screens.js) and the external mod |
 
+When the sidebar loads, Shepherd Quota checks for each companion listed with `button: "foot"`. It shows the raven button only if Raven's Rest has both `mod.json` and `main.js`. The button, palette and CLI all check again before opening the dialog.
+
 For example, `shepherd open swarm` asks Herdr App to run `shepherd-tabs.swarm`. The toolbar passes `swarm` to `openScreen`. The **Agent Swarm** button calls the same function. It checks for `maestro/mod.json` and `maestro/main.js` on the viewing computer. Maestro owns the contents of the dialog.
 
 ## Match a view to its mod
@@ -52,7 +54,6 @@ Each link opens the mod's entry point. The two previews have different owners.
 | Files, Changes and History | [`shepherd-project`](../mods/shepherd-project/main.js) |
 | Read-only file preview | [`shepherd-preview`](../mods/shepherd-preview/main.js) |
 | Website and simulator screenshots | [`shepherd-live`](../mods/shepherd-live/main.js) |
-| Built-in Overview when Raven's Rest is absent | [`shepherd-overview`](../mods/shepherd-overview/main.js) |
 
 ## Find the place to change
 

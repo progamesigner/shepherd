@@ -47,18 +47,20 @@ test("app install gives each mod local imports and leaves third-party mods alone
   assert.deepEqual(panelItems(body, panels).map(x => x.title), ["Build logs", "Project", "Preview"]);
 });
 
-test("standalone screens use a dialog, with a local fallback only for Overview", async () => {
+test("installed screens open dialogs and only missing Maestro prompts to install", async () => {
   const calls = [];
   const host = { appHome: () => "/app", run: (...args) => calls.push(args), notify: msg => calls.push(msg.body),
     openOverlay: opts => calls.push(opts) };
   const { palette } = json(join(root, "mods/shepherd-tabs/mod.json"));
   for (const s of screens) {
+    assert.ok(existsSync(join(root, s.icon)), s.icon);
     assert.ok(palette.some(p => p.command === "shepherd-tabs." + s.id));
     await openScreen(s.id, host, path => path.startsWith("/app/mods/" + s.mod + "/"));
     assert.deepEqual(calls.pop(), { mod: s.mod, kind: "dialog", width: 1, height: 1 });
   }
   await openScreen("overview", host, path => path.endsWith("mod.json"));
-  assert.deepEqual(calls.pop(), ["mod.open", { name: "shepherd-overview" }]);
+  await openScreen("overview", host, () => false);
+  assert.deepEqual(calls, []);
   await openScreen("swarm", host, () => false);
   assert.match(calls.pop(), /maestro/);
   assert.deepEqual(calls, []);

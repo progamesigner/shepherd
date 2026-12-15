@@ -51,12 +51,12 @@ Here `members` is a set of full terminal addresses. To use a different backend, 
 A screen opens over the current workspace. The external mod owns the dialog's content, actions and dependencies. For example, the screen ID `swarm` opens the mod `maestro`.
 
 1. Install your mod on the viewing computer. Its directory under `~/.config/herdr-app/mods/` needs `mod.json` and `main.js`.
-2. Add an entry to [shared/screens.js](../shared/screens.js). Use a stable `id` for the command, a `title` for people and the directory name for `mod`. Add an `icon` for a toolbar button.
+2. Add an entry to [shared/screens.js](../shared/screens.js). Use a stable `id` for the command, a `title` for people and the directory name for `mod`. Set `button` to `"foot"` for a sidebar button that appears when the mod is installed. Give `icon` the path to a 15 px SVG relative to the app directory, such as `mods/my-mod/icon.svg`.
 3. Add `shepherd-tabs.<id>` to the [command palette](../mods/shepherd-tabs/mod.json). The button and command both call `openScreen`.
 4. For CLI access, add the ID to the `open` case and help text in [bin/shepherd](../bin/shepherd).
 5. Reinstall the changed parts. Check that opening and closing the screen leaves the selected panel alone.
 
-Test the missing-mod case too. Overview falls back to `shepherd-overview` when `ravens-rest` is missing. Swarm shows an installation hint when `maestro` is missing.
+Reload the sidebar without the mod and check that the button disappears. By default, commands for missing mods do nothing. Agent Swarm uses `button: "toolbar"` to keep its button visible and `installHint: true` to prompt for Maestro when missing.
 
 ## Add a docked panel
 

@@ -1,6 +1,6 @@
 # Using the workspace
 
-[Home](../README.md) · [Built-in Overview](overview.md) · [Agent setup](integrations.md)
+[Home](../README.md) · [Independent screens](../README.md#independent-screens) · [Agent setup](integrations.md)
 
 ## Find a terminal
 

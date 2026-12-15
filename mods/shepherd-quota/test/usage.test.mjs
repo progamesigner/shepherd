@@ -11,7 +11,9 @@ export const props = () => ({ all }), window = () => true, theme = () => ({});
 export const shared = k => data.get(k), setShared = (k, v) => data.set(k, v);
 export const agents = () => programs, terminals = agents, panes = () => [], machines = panes, spaces = panes;
 export const focused = () => null, layout = focused, updates = focused, run = focused;
-export const home = focused, openOverlay = focused, closeOverlay = focused;
+export const home = focused, closeOverlay = focused, appHome = () => "/app";
+const files = new Set(), overlays = [];
+export const exists = async path => files.has(path), openOverlay = opts => overlays.push(opts);
 export async function exec(_, args, { on }) {
   const provider = args.at(-1);
   calls.push(on ? on + "/" + provider : provider);
@@ -27,7 +29,7 @@ export async function exec(_, args, { on }) {
   } }) };
 }
 export const { div, h_flex, v_flex, svg, image } = elements(value => lines.push(value));
-const hooks = mockHost(import.meta.url);
+const hooks = mockHost(import.meta.url, "fs/promises");
 const cx = { timer: { every() {} }, focus_handle: () => ({ focus() {} }), notify() {}, spawn: fn => tasks.push(fn(cx)) };
 const ready = import("../main.js");
 
@@ -197,4 +199,29 @@ test("unchanged labels still roll over, and moves and account changes invalidate
   assert.equal(entries(now)[0].windows[0].used, 20);
   programs = [];
   assert.deepEqual(entries(now), []);
+});
+
+test("the foot shows Raven's Rest only with both mod files and rechecks on click", async () => {
+  const { default: Quota } = await ready;
+  all = false;
+  programs = [];
+  async function render() {
+    clicks.clear();
+    const quota = new Quota();
+    quota.init({}, cx);
+    await Promise.all(tasks);
+    quota.render(cx);
+    assert.ok(clicks.has("settings") && !clicks.has("swarm"));
+  }
+  await render();
+  assert.ok(!clicks.has("overview"));
+  files.add("/app/mods/ravens-rest/mod.json");
+  await render();
+  assert.ok(!clicks.has("overview"));
+  files.add("/app/mods/ravens-rest/main.js");
+  await render();
+  await clicks.get("overview")();
+  files.clear();
+  await clicks.get("overview")();
+  assert.deepEqual(overlays, [{ mod: "ravens-rest", kind: "dialog", width: 1, height: 1 }]);
 });

@@ -22,6 +22,7 @@ test("the Swarm button opens Maestro without changing the selected panel", async
   hook.deregister();
   const tabs = new Tabs();
   tabs.render({});
+  assert.ok(!clicks.has("overview"));
   assert.ok(clicks.has("panel-project") && clicks.has("panel-preview"));
   commands.length = 0;
   await clicks.get("swarm")();

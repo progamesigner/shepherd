@@ -229,7 +229,7 @@ export class SpaceState {
     }
   }
 
-  // Each space's git for Overview, which can't import this file; set only when it changed.
+  // Publish Git changes for other mods only when the per-space data changes.
   share() {
     const sp = spaces(), at = locations(sp, panes(), this.at), out = {};
     for (const s of sp) {
