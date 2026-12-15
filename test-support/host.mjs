@@ -9,12 +9,13 @@ export function mockHost(url, ...extra) {
 
 export class View {}
 export const clicks = new Map();
-export function elements(text) {
+export function elements(text, background) {
   function div() {
     let id;
     const el = new Proxy({}, { get: (_, key) => (value, apply) => {
       if (key === "id") id = value;
       if (key === "on_click") clicks.set(id, value);
+      if (key === "bg") background?.(id, value);
       if (key === "child" && typeof value === "string") text?.(value);
       if (key === "when" && value) apply(el);
       return el;

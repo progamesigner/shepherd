@@ -11,6 +11,8 @@ import { WARN_AT, header, meter, contextCard, folder, prPill } from "./card.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
+const maestroInstalled = () => installed({ mod: "maestro" }, host, fs.exists);
+
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 // Chat mode (shepherd-chat): shared(CHATS)[tab] is the terminal a tab shows as a chat; the
@@ -99,6 +101,20 @@ export default class Tabs extends View {
       return;
     }
     if (checking()) return;
+    const refresh = async cx => {
+      const present = await maestroInstalled().catch(() => false);
+      if (present === this.maestroInstalled) return;
+      this.maestroInstalled = present;
+      cx.notify();
+    };
+    cx.spawn(async cx => {
+      await refresh(cx);
+      try {
+        while ((await host.watchFolder(host.appHome() + "/mods")).length) await refresh(cx);
+      } catch {
+        cx.timer.every(5000, cx => cx.spawn(refresh));
+      }
+    });
     // `shepherd-tabs.chat` (keys.json): the shown tab between Chat and Terminal.
     cx.spawn(async (cx) => {
       for (;;) {
@@ -225,7 +241,7 @@ export default class Tabs extends View {
 
   async toggleMaestro() {
     try {
-      if (await installed({ mod: "maestro" }, host, fs.exists)) {
+      if (await maestroInstalled()) {
         await run("layout.toggle", { id: "maestro" });
       } else {
         host.notify({ title: "Maestro", body: "Install the maestro mod to open the sidebar.", level: "info" });
@@ -374,7 +390,7 @@ export default class Tabs extends View {
       .when(Boolean(chatTarget), el => el.child(toggle("chat-toggle", "Chat", "mods/shepherd-tabs/chat.svg",
         chatTarget.chat, () => this.toggleChat(),
         chatTarget.chat ? "Back to the terminal (⌘⇧C)" : "Read and answer this agent as a chat (⌘⇧C)")))
-      .child(toggle("swarm", "Maestro", "mods/shepherd-tabs/swarm.svg", maestro && !maestro.hidden,
+      .child(toggle("swarm", "Maestro", "mods/shepherd-tabs/swarm.svg", this.maestroInstalled && maestro && !maestro.hidden,
         () => this.toggleMaestro()))
       .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 8).gap(compact ? 3 : 6).flex_none()
         .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, compact ? 20 : captionSize))
