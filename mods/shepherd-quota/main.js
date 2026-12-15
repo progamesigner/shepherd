@@ -387,6 +387,11 @@ export default class Quota extends View {
       }
     }
     if (manual) {
+      // A closed terminal can still have a signed-in account on its last machine.
+      for (const e of Object.values(shared(STORE) ?? {})) {
+        if (!PROVIDERS[e.provider]?.fallback) continue;
+        for (const machine of e.machines ?? []) wanted.add(`${machine}|${e.provider}`);
+      }
       this.refresh = { pending: new Set(wanted), updated: 0, waiting: reporting.size, failures: [] };
       this.progress();
     }

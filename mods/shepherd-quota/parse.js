@@ -166,8 +166,8 @@ export function planName(provider, raw, account = {}) {
     raw ??= account.tier ?? type;
     if (type === "claude_enterprise") return "Claude Enterprise";
     if (type === "claude_team" || /^team_/.test(seat) || raw === "team" || raw === "default_raven") {
-      if (seat === "team_tier_1" || seat === "team_premium") return "Claude Team (Premium seat)";
-      if (seat === "team_standard") return "Claude Team (Standard seat)";
+      if (seat === "team_tier_1" || seat === "team_premium") return "Claude Team (Premium)";
+      if (seat === "team_standard") return "Claude Team (Standard)";
       return "Claude Team";
     }
   }
