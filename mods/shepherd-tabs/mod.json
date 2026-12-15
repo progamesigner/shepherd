@@ -12,9 +12,9 @@
       "words": "ravens rest agents"
     },
     {
-      "title": "Open Agent Swarm",
+      "title": "Toggle Maestro sidebar",
       "command": "shepherd-tabs.swarm",
-      "words": "maestro crew"
+      "words": "maestro swarm sidebar"
     }
   ]
 }

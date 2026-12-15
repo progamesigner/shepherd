@@ -4,28 +4,40 @@ import { mockHost, clicks, elements } from "../../../test-support/host.mjs";
 import { readFileSync } from "node:fs";
 
 const root = JSON.parse(readFileSync(new URL("../../../layouts/Shepherd.json", import.meta.url)));
-const opened = [], commands = [];
+const opened = [], commands = [], notices = [], labels = [];
+let present = true;
+export const notify = n => notices.push(n);
 export { View } from "../../../test-support/host.mjs";
-export const layout = () => root, appHome = () => "/app", exists = () => true;
+export const layout = () => root, appHome = () => "/app", exists = path => present && path.startsWith("/app/mods/maestro/");
 export const props = () => ({}), theme = props, window = props, layoutOptions = props, settings = () => ({ zoom: 1 });
 export const spaces = () => [], panes = spaces, terminals = spaces, checking = () => false;
 export const shared = () => null, setShared = shared, exec = shared, closeOverlay = shared, home = shared;
 export const run = (...args) => commands.push(args), openOverlay = options => opened.push(options);
 export const nextCommand = async () => { throw Error("end"); };
-export const { div, h_flex, v_flex, svg, image } = elements();
+export const { div, h_flex, v_flex, svg, image } = elements(label => labels.push(label));
 export const HoverCard = {}, Button = {}, ScrollHandle = {};
 const hook = mockHost(import.meta.url, "fs/promises");
 const ready = import("../main.js");
 
-test("the Swarm button opens Maestro without changing the selected panel", async () => {
+test("Maestro follows Chat and toggles independently of Project and Preview", async () => {
   const { default: Tabs } = await ready;
   hook.deregister();
   const tabs = new Tabs();
+  tabs.chatTarget = () => ({ chat: false });
   tabs.render({});
   assert.ok(!clicks.has("overview"));
-  assert.ok(clicks.has("panel-project") && clicks.has("panel-preview"));
+  assert.deepEqual(labels.slice(-4), ["Project", "Preview", "Chat", "Maestro"]);
   commands.length = 0;
   await clicks.get("swarm")();
-  assert.deepEqual(opened, [{ mod: "maestro", kind: "dialog", width: 1, height: 1 }]);
+  assert.deepEqual(commands, [["layout.toggle", { id: "maestro" }]]);
+  assert.deepEqual(opened, []);
+  labels.length = 0;
+  tabs.rowWidth = 600;
+  tabs.render({});
+  assert.ok(!labels.includes("Maestro"));
+  present = false;
+  commands.length = 0;
+  await clicks.get("swarm")();
   assert.deepEqual(commands, []);
+  assert.match(notices[0].body, /Install the maestro mod/);
 });

@@ -470,6 +470,15 @@
                 "px": 8
               },
               "children": []
+            },
+            {
+              "id": "maestro",
+              "type": "block",
+              "hidden": true,
+              "size": { "px": 420 },
+              "min": 320,
+              "max": 720,
+              "content": { "mod": "maestro" }
             }
           ]
         },

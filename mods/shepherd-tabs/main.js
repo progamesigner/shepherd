@@ -3,7 +3,7 @@ import { findNode } from "./ui.js";
 import * as host from "herdr";
 import * as fs from "fs/promises";
 import { panelItems } from "./panels.js";
-import { screens, openScreen } from "./screens.js";
+import { installed, openScreen } from "./screens.js";
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle, HoverCard } from "gpui-base";
 import { spaces, panes, terminals, layoutOptions, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
@@ -104,6 +104,7 @@ export default class Tabs extends View {
       for (;;) {
         const command = await nextCommand();
         if (command === "chat") this.toggleChat();
+        else if (command === "swarm") await this.toggleMaestro();
         else await openScreen(command, host, fs.exists);
         cx.notify();
       }
@@ -222,14 +223,16 @@ export default class Tabs extends View {
     }
   }
 
-  // Chat: the shown tab's agent as a chat; pressed again, its terminal.
-  chatButton(t, target, compact) {
-    return h_flex().id("chat-toggle").h(28).px(9).gap(6).flex_none().items_center().rounded(7)
-      .text_size(12.5).when(target.chat, el => el.bg(t.selected)).text_color(target.chat ? t.foreground : t.muted)
-      .hover((s) => s.bg(t.hover)).on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .tooltip(target.chat ? "Back to the terminal (⌘⇧C)" : "Read and answer this agent as a chat (⌘⇧C)")
-      .on_click(() => this.toggleChat())
-      .child(svg("mods/shepherd-tabs/chat.svg").size(14)).when(!compact, el => el.child("Chat"));
+  async toggleMaestro() {
+    try {
+      if (await installed({ mod: "maestro" }, host, fs.exists)) {
+        await run("layout.toggle", { id: "maestro" });
+      } else {
+        host.notify({ title: "Maestro", body: "Install the maestro mod to open the sidebar.", level: "info" });
+      }
+    } catch (error) {
+      host.notify({ title: "Maestro", body: String(error), level: "error" });
+    }
   }
 
   renderMenu(t) {
@@ -313,14 +316,13 @@ export default class Tabs extends View {
       .rounded(round ? size / 2 : 6).when(round, el => el.bg(t.raised)).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
       .accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
     this.syncPanel(space, panel, body, panels.map(p => p.id), cx);
-    const panelButton = (id, label, icon, compact) => {
-      const on = panel && !panel.hidden && body?.active === id;
-      return h_flex().id(`panel-${id}`).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
-        .accessibility_label(label).tooltip(label)
+    const toggle = (id, label, icon, on, action, tip = label) =>
+      h_flex().id(id).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
+        .accessibility_label(label).tooltip(tip)
         .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
-        .on_click((_e, cx) => this.choosePanel(space, on ? null : id, cx)).child(svg(icon).size(14)).when(!compact, el => el.child(label));
-    };
+        .on_click(action).child(svg(icon).size(14)).when(!compact, el => el.child(label));
+    const maestro = findNode(root, "maestro");
     const windowIcon = name => svg(`mods/tabs/win-${name}.svg`).size(windows ? 16 : 14);
     const activeLead = allPanes.find(p => p.tab === tab?.id && p.program?.agent) ?? allPanes.find(p => p.tab === tab?.id);
     const activeProgram = activeLead?.program;
@@ -365,10 +367,15 @@ export default class Tabs extends View {
         .when(Boolean(lonePane?.cwd) && !compact, el => el.child(div().min_w(0).truncate().child(folder(lonePane.cwd)))))
       .when(Boolean(lone && (lone.ctx !== null || lone.tight.length)), el => el.child(quota(t, lone)))
       .child(chooser())
-      .children(screens.filter(s => s.button === "toolbar").map(s => button(s.id, svg(s.icon).size(15), s.title,
-        () => openScreen(s.id, host, fs.exists))))
-      .children(panels.map(p => panelButton(p.id, p.title, p.icon, compact)))
-      .when(Boolean(chatTarget), el => el.child(this.chatButton(t, chatTarget, compact)))
+      .children(panels.map(p => {
+        const on = panel && !panel.hidden && body?.active === p.id;
+        return toggle("panel-" + p.id, p.title, p.icon, on, (_e, cx) => this.choosePanel(space, on ? null : p.id, cx));
+      }))
+      .when(Boolean(chatTarget), el => el.child(toggle("chat-toggle", "Chat", "mods/shepherd-tabs/chat.svg",
+        chatTarget.chat, () => this.toggleChat(),
+        chatTarget.chat ? "Back to the terminal (⌘⇧C)" : "Read and answer this agent as a chat (⌘⇧C)")))
+      .child(toggle("swarm", "Maestro", "mods/shepherd-tabs/swarm.svg", maestro && !maestro.hidden,
+        () => this.toggleMaestro()))
       .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 8).gap(compact ? 3 : 6).flex_none()
         .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, compact ? 20 : captionSize))
         .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, compact ? 20 : captionSize))

@@ -37,17 +37,25 @@ test("app install gives each mod local imports and leaves third-party mods alone
   const nodes = new Map();
   function visit(node) {
     nodes.set(node.id, node);
-    if (node.content?.mod) assert.ok(existsSync(join(mods, node.content.mod, "main.js")), node.id);
+    if (node.content?.mod && node.id !== "maestro") assert.ok(existsSync(join(mods, node.content.mod, "main.js")), node.id);
     node.children?.forEach(visit);
   }
   visit(json(join(app, "layouts/Shepherd.json")));
+  const work = nodes.get("work-body").children;
+  assert.deepEqual(work.slice(-2).map(n => n.id), ["sheet-right-margin", "maestro"]);
+  const maestro = nodes.get("maestro");
+  assert.equal(maestro.type, "block");
+  assert.equal(maestro.hidden, true);
+  assert.equal(maestro.content.mod, "maestro");
+  assert.equal(maestro.size.px, 420);
+  assert.ok(maestro.min < 420 && maestro.max > 420);
   const body = nodes.get("panel-body"), panels = nodes.get("tabs").content.props.panels;
   body.children.unshift({ id: "extra" });
   panels.extra = { title: "Build logs" };
   assert.deepEqual(panelItems(body, panels).map(x => x.title), ["Build logs", "Project", "Preview"]);
 });
 
-test("installed screens open dialogs and only missing Maestro prompts to install", async () => {
+test("installed screens open dialogs and never open Maestro", async () => {
   const calls = [];
   const host = { appHome: () => "/app", run: (...args) => calls.push(args), notify: msg => calls.push(msg.body),
     openOverlay: opts => calls.push(opts) };
@@ -61,8 +69,7 @@ test("installed screens open dialogs and only missing Maestro prompts to install
   await openScreen("overview", host, path => path.endsWith("mod.json"));
   await openScreen("overview", host, () => false);
   assert.deepEqual(calls, []);
-  await openScreen("swarm", host, () => false);
-  assert.match(calls.pop(), /maestro/);
+  await openScreen("swarm", host, () => true);
   assert.deepEqual(calls, []);
 });
 

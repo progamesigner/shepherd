@@ -33,14 +33,16 @@ For the CLI, put `~/.local/bin` on your `PATH` and run `shepherd --help`. Report
 
 The workspace works before you configure reporting. To see model and context details, [connect your agent](docs/integrations.md). Click the quota in the sidebar to see the accounts Shepherd knows about.
 
-## Independent screens
+## Overview and Maestro
 
-| Action in the command palette | CLI on the viewing computer | What opens |
+| Action in the command palette | CLI on the viewing computer | What happens |
 | --- | --- | --- |
 | **Open Overview** | `shepherd open overview` | Raven's Rest if installed, otherwise nothing happens |
-| **Open Agent Swarm** | `shepherd open swarm` | Maestro if installed, otherwise an installation hint |
+| **Toggle Maestro sidebar** | `shepherd open swarm` | Shows or hides Maestro on the right, or prompts you to install it |
 
-Raven's Rest and Maestro are separate mods. Opening a screen keeps your current Project or Preview panel in place. The CLI sends the action to a running Herdr App with Shepherd Tabs loaded.
+Click **Maestro** to the right of **Chat** to show the sidebar. Click it again to hide it. Choose **⤢** in the sidebar to open the full view in a tab.
+
+Raven's Rest and Maestro are separate mods. Both leave Project or Preview in place. The CLI sends the action to a running Herdr App with Shepherd Tabs loaded.
 
 ## Find a guide
 

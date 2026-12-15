@@ -7,7 +7,7 @@ Start with the smallest integration that gives your mod what it needs.
 | Goal | Start here |
 | --- | --- |
 | Show agent data in your own mod | [Read terminal data](#read-terminal-data) |
-| Open a separate screen like Maestro | [Register a screen](#register-a-screen) |
+| Open a separate screen like Raven's Rest | [Register a screen](#register-a-screen) |
 | Keep a tool beside the terminal | [Add a docked panel](#add-a-docked-panel) |
 | Build an inventory or collect your own updates | [Reuse a producer](#reuse-a-producer) |
 
@@ -48,19 +48,21 @@ Here `members` is a set of full terminal addresses. To use a different backend, 
 
 ## Register a screen
 
-A screen opens over the current workspace. The external mod owns the dialog's content, actions and dependencies. For example, the screen ID `swarm` opens the mod `maestro`.
+A screen opens over the current workspace. The external mod owns the dialog's content, actions and dependencies. For example, the screen ID `overview` opens the mod `ravens-rest`.
 
 1. Install your mod on the viewing computer. Its directory under `~/.config/herdr-app/mods/` needs `mod.json` and `main.js`.
-2. Add an entry to [shared/screens.js](../shared/screens.js). Use a stable `id` for the command, a `title` for people and the directory name for `mod`. Set `button` to `"foot"` for a sidebar button that appears when the mod is installed. Give `icon` the path to a 15 px SVG relative to the app directory, such as `mods/my-mod/icon.svg`.
+2. Add an entry to [shared/screens.js](../shared/screens.js). Use a stable `id` for the command, a `title` for people and the directory name for `mod`. Give `icon` the path to a 15 px SVG relative to the app directory, such as `mods/my-mod/icon.svg`.
 3. Add `shepherd-tabs.<id>` to the [command palette](../mods/shepherd-tabs/mod.json). The button and command both call `openScreen`.
 4. For CLI access, add the ID to the `open` case and help text in [bin/shepherd](../bin/shepherd).
 5. Reinstall the changed parts. Check that opening and closing the screen leaves the selected panel alone.
 
-Reload the sidebar without the mod and check that the button disappears. By default, commands for missing mods do nothing. Agent Swarm uses `button: "toolbar"` to keep its button visible and `installHint: true` to prompt for Maestro when missing.
+Reload the sidebar without the mod and check that the button disappears. Commands for missing screens do nothing.
 
 ## Add a docked panel
 
-A panel stays beside the terminal. In [Shepherd.json](../layouts/Shepherd.json), add a block to the `children` array of `panel-body`. This example assumes you installed a mod named `build-log`.
+If the panel should stay open alongside Project or Preview, follow Maestro’s example. Add a hidden block at the end of `work-body`, after `sheet-right-margin`. Herdr can load the layout without the mod when the block starts hidden. In [Shepherd Tabs](../mods/shepherd-tabs/main.js), check that the mod is installed before running `layout.toggle` with the block ID. Read `hidden` from `layout()` to highlight the button when the panel is visible.
+
+For a panel that shares the Project and Preview slot, use the existing stack. In [Shepherd.json](../layouts/Shepherd.json), add a block to the `children` array of `panel-body`. This example assumes you installed a mod named `build-log`.
 
 ```json
 { "id": "build", "type": "block", "content": { "mod": "build-log" } }

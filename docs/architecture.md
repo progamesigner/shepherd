@@ -32,11 +32,12 @@ A terminal label travels with the terminal. An app feed is available to mods in 
 | --- | --- | --- |
 | The view selected for a tab | Terminal or Chat | The layout's `conversation` stack and [Shepherd Tabs](../mods/shepherd-tabs/main.js) |
 | The right panel selected for a space | Project or Preview | The layout's `panel-body` stack and [panel list](../mods/shepherd-tabs/panels.js) |
-| The workspace behind a temporary screen | Raven's Rest or Maestro | [Screen registry](../shared/screens.js) and the external mod |
+| Visibility of the right sidebar | Maestro | The layout's `maestro` block and [Shepherd Tabs](../mods/shepherd-tabs/main.js) |
+| The workspace behind a temporary screen | Raven's Rest | [Screen registry](../shared/screens.js) and the external mod |
 
-When the sidebar loads, Shepherd Quota checks for each companion listed with `button: "foot"`. It shows the raven button only if Raven's Rest has both `mod.json` and `main.js`. The button, palette and CLI all check again before opening the dialog.
+When the sidebar loads, Shepherd Quota checks for each mod in the screen registry. It shows the raven button only if Raven's Rest has both `mod.json` and `main.js`. The button, palette and CLI all check again before opening the dialog.
 
-For example, `shepherd open swarm` asks Herdr App to run `shepherd-tabs.swarm`. The toolbar passes `swarm` to `openScreen`. The **Agent Swarm** button calls the same function. It checks for `maestro/mod.json` and `maestro/main.js` on the viewing computer. Maestro owns the contents of the dialog.
+`shepherd open swarm` runs the palette command `shepherd-tabs.swarm`. It shares a handler with the **Maestro** toolbar button. The handler checks for `maestro/mod.json` and `maestro/main.js` on the viewing computer before calling `layout.toggle`. The button reads the block’s visibility from `layout()`, so it also reflects changes made outside the toolbar. Maestro opens its full view in a tab when you click **⤢**.
 
 ## Match a view to its mod
 

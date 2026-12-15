@@ -78,7 +78,7 @@ Background checks cover running providers. If a report is stale, the machine hol
 | `shepherd hook copilot EVENT` | Copilot hook | Processes the named event and its input. |
 | `shepherd handoff ID TITLE` | Sending terminal | Records a handoff on another terminal on the same core. Use a local ID such as `t7`. |
 | `shepherd open overview` | Viewing computer | Opens Raven's Rest if installed. Otherwise the command does nothing. |
-| `shepherd open swarm` | Viewing computer | Opens Maestro when installed. |
+| `shepherd open swarm` | Viewing computer | Toggles the Maestro sidebar without changing Project or Preview. If Maestro is missing, shows an installation hint. |
 
 The [dispatcher](../bin/shepherd) lives in `~/.local/bin`. Its helpers live in `~/.local/libexec/shepherd`. Existing configurations can keep using `shepherd-report`, `shepherd-codex-statusline`, `shepherd-copilot-status` and `shepherd-handoff`.
 

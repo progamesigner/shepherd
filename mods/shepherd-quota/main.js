@@ -100,7 +100,7 @@ export default class Quota extends View {
     this.screens = [];
     cx.spawn(async (cx) => {
       for (const screen of screens) {
-        if (screen.button === "foot" && await installed(screen, host, fs.exists)) {
+        if (await installed(screen, host, fs.exists)) {
           this.screens.push(screen);
           cx.notify();
         }

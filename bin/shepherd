@@ -7,7 +7,7 @@ Usage: shepherd report                  Read status line JSON from stdin
        shepherd statusline codex        Serve Codex's footer over stdio
        shepherd hook copilot EVENT      Report a Copilot hook event
        shepherd handoff ID TITLE        Record a delivery on another terminal
-       shepherd open overview|swarm     Open a screen in Herdr App
+       shepherd open overview|swarm     Open Overview or toggle the Maestro sidebar
 HELP
 }
 
