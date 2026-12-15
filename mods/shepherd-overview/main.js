@@ -1,3 +1,4 @@
+import { status } from "./git.js";
 import { events as readEvents } from "./data.js";
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, TextareaState, Textarea, Popover, Popup, ScrollHandle } from "gpui-base";
@@ -179,19 +180,17 @@ export default class Overview extends View {
     this.gitBusy = true;
     const g = { id: d.id, at: Date.now(), repo: false, changed: 0, files: [] };
     try {
-      const r = await exec("git", ["--no-optional-locks", "-c", "core.fsmonitor=false", "status", "--porcelain=v2", "--branch"],
-        { cwd: d.cwd, on: machineOf(d.id), timeout: 8000 });
-      g.repo = r.code === 0;
-      // Status paths start at the repo's top, which a preview needs to find them.
-      if (g.repo) g.top = (await exec("git", ["rev-parse", "--show-toplevel"], { cwd: d.cwd, on: machineOf(d.id), timeout: 8000 })).stdout.trim();
-      if (g.repo) for (const line of r.stdout.split("\n")) {
-        if (line.startsWith("# branch.head ")) g.head = line.slice(14);
-        else if (line.startsWith("# branch.upstream ")) g.upstream = line.slice(18);
-        else if (line.startsWith("# branch.ab ")) [g.ahead, g.behind] = line.slice(12).split(" ").map(x => Math.abs(Number(x)) || 0);
-        else if (line.trim() && !line.startsWith("#")) { g.changed++; const f = file(line); if (f) g.files.push(f); }
+      const location = { cwd: d.cwd, on: machineOf(d.id), timeout: 8000 };
+      const { info, upstream } = await status(exec, location, line => {
+        const f = file(line);
+        if (f) g.files.push(f);
+      });
+      if (info) {
+        Object.assign(g, { repo: true, head: info.branch, upstream, ahead: info.ahead, behind: info.behind, changed: info.dirty });
+        g.top = (await exec("git", ["rev-parse", "--show-toplevel"], location)).stdout.trim();
       }
       // Lines added and removed, against the last commit (untracked files have none).
-      const n = g.changed ? await exec("git", ["--no-optional-locks", "diff", "--numstat", "HEAD"], { cwd: d.cwd, on: machineOf(d.id), timeout: 8000 }) : null;
+      const n = g.changed ? await exec("git", ["--no-optional-locks", "diff", "--numstat", "HEAD"], location) : null;
       const counts = new Map((n?.code === 0 ? n.stdout : "").split("\n").map(l => l.split("\t")).filter(x => x.length >= 3)
         .map(([a, r, ...p]) => [p.join("\t"), { add: Number(a), del: Number(r) }]));
       for (const f of g.files) Object.assign(f, counts.get(f.path) ?? {});

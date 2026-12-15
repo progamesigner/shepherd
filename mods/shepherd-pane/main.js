@@ -7,15 +7,11 @@
 // agent's status; buttons split, zoom and close this pane. Props from the app:
 // { pane, terminal }. Click: focus the pane.
 
-import { View, div, svg, image } from "gpui-kit";
-import { h_flex, v_flex, HoverCard } from "gpui-base";
+import { icon } from "./ui.js";
+import { View, div, svg } from "gpui-kit";
+import { h_flex, HoverCard } from "gpui-base";
 import { panes, terminals, props, run, theme, openOverlay } from "herdr";
-import { WARN_AT, QUOTA_AT, account, meter, contextCard, folder, label, cap, prPill } from "./card.js";
-
-function icon(p, size, color) {
-  if (!p?.icon) return null;
-  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
-}
+import { WARN_AT, header, meter, contextCard, folder, cap, prPill } from "./card.js";
 
 function programInk(theme, background) {
   const rgb = [1, 3, 5].map(i => parseInt(background.slice(i, i + 2), 16));
@@ -77,18 +73,13 @@ export default class Pane extends View {
     const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
     const st = p.status;
     const pane = p.pane;
-    // Only an agent's own report counts: a shell left behind keeps its labels.
-    const session = p.program?.agent ? label(term, "shepherd.session") : null;
-    const used = typeof session?.ctx === "number" ? session.ctx : null;
-    // Codex and others report no context, only their account's limits through shepherd-quota.
-    const now = Date.now(), acct = p.program?.agent ? account(p.terminal) : null;
-    const tight = (acct?.windows ?? []).slice(0, 2).filter((w) => w.left !== null && 100 - w.left >= QUOTA_AT);
+    const { session, acct, tight, ctx: used, pr } = header(p, term);
+    const now = Date.now();
     const facts = [
       session?.model,
       session?.effort && `${session.fast ? "⚡ " : ""}${cap(session.effort)}`,
       typeof session?.cache === "number" && `cache ${session.cache}%`,
     ].filter(Boolean);
-    const pr = typeof session?.pr?.n === "number" ? session.pr : null;
     return h_flex()
       .id(`pane-head-${pane}`)
       .size_full()

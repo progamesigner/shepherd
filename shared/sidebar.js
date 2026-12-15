@@ -1,4 +1,11 @@
+import { findNode } from "./ui.js";
 import { layout, layoutOptions, run, setShared, shared, window } from "herdr";
+
+export const SORTS = [
+  { id: "priority", label: "Priority", icon: "clock" },
+  { id: "grouped", label: "Grouped by space", icon: "layers" },
+];
+export const sortOf = () => shared("agents.sort") === "priority" ? SORTS[0] : SORTS[1];
 
 export const SIDEBAR = { id: "sidebar" };
 export const DEFAULT_SIDEBAR_WIDTH = 268;
@@ -24,15 +31,6 @@ export function rememberWidth(root, sidebar) {
     shared("sidebar.width"),
   ].find(expanded);
   if (inherited !== undefined) setShared(key, inherited);
-}
-
-export function findNode(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = findNode(child, id);
-    if (found) return found;
-  }
-  return null;
 }
 
 export function toggleSidebar() {

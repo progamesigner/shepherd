@@ -1,3 +1,4 @@
+import { inTime } from "./ui.js";
 import { accountFor, accounts as readAccounts } from "./data.js";
 // The quota rail beside the overview: every account shepherd-quota knows, the one that runs out
 // first on top, with what each window has left and the agents drawing on it.
@@ -21,12 +22,6 @@ export function spent(a, now) {
 export const ink = left => left === null ? null : left < 20 ? CLASH : NEUTRAL;
 // What an account has least of, in percent left; null when nothing is known.
 export const least = a => a.windows.reduce((m, w) => w.left === null ? m : Math.min(m ?? 101, w.left), null);
-
-function inTime(ms, now) {
-  if (!ms) return "";
-  const m = Math.max(0, Math.round((ms - now) / 60000));
-  return m < 60 ? m + "m" : m < 48 * 60 ? Math.floor(m / 60) + "h " + (m % 60) + "m" : Math.round(m / 1440) + "d";
-}
 
 export const badge = (a, size) => div().size(size).flex_none().rounded(size / 3.5).flex().items_center().justify_center()
   .bg(TINT[a.provider] ?? "#c9ced8").text_color(INK).text_size(size * 0.55).font_bold().child(a.name[0] ?? "?");

@@ -11,13 +11,6 @@ Usage: shepherd report                  Read status line JSON from stdin
 HELP
 }
 
-case "${0##*/}" in
-    shepherd-report) set -- report "$@" ;;
-    shepherd-handoff) set -- handoff "$@" ;;
-    shepherd-codex-statusline) set -- statusline codex "$@" ;;
-    shepherd-copilot-status) set -- hook copilot "$@" ;;
-esac
-
 case "${1-}" in
     help|-h|--help) usage; exit 0 ;;
     open)
@@ -35,4 +28,4 @@ case "${1-}" in
         shift 2 ;;
     *) usage >&2; exit 2 ;;
 esac
-exec "$(dirname "$0")/../libexec/shepherd/$command" "$@"
+exec "${0%/*}/../libexec/shepherd/$command" "$@"

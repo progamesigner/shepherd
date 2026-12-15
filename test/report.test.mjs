@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync, readFileSync, chmodSync, existsSync } from "node:fs";
+import { mkdtempSync, writeFileSync, readFileSync, chmodSync, existsSync, utimesSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -51,4 +51,21 @@ test("Claude retains the organization and seat separately from the limit tier", 
     { organizationType: "claude_team", seatTier: "team_tier_1", organizationRateLimitTier: "default_raven" });
   assert.equal(q.account.organizationType, "claude_team");
   assert.equal(q.account.seatTier, "team_tier_1");
+});
+
+test("a repeated report is silent until the freshness limit, even with quotes and newlines", () => {
+  const dir = mkdtempSync(join(tmpdir(), "shepherd repeated "));
+  const env = { PATH: dir + ":" + process.env.PATH, HOME: dir, HC_TERMINAL_ID: "t1", HC_SCOPE: "a/b" };
+  writeFileSync(join(dir, "hc"), '#!/bin/sh\nprintf "%s\\n" "$3" >> "$HOME/labels"\n', { mode: 0o755 });
+  const input = JSON.stringify({ model: { display_name: 'Example | "A"\n(Medium)' }, context_window: { used_percentage: 42.3 } }, null, 2);
+  const send = () => execFileSync(BIN, ["report"], { input, env });
+  send();
+  send();
+  const lines = () => readFileSync(join(dir, "labels"), "utf8").trim().split("\n");
+  assert.equal(lines().length, 1);
+  assert.equal(JSON.parse(lines()[0].slice("shepherd.session=".length)).ctx, 42);
+  const old = new Date(Date.now() - 301000);
+  utimesSync(join(dir, ".cache/shepherd/report-a_b-t1"), old, old);
+  send();
+  assert.equal(lines().length, 2);
 });

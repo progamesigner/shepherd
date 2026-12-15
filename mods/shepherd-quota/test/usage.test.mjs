@@ -193,3 +193,22 @@ test("Refresh usage queries idle accounts on their last machine only on demand",
   await Promise.all(tasks);
   assert.deepEqual(calls.sort(), ["remote/copilot", "remote/opencode"]);
 });
+
+test("unchanged labels still roll over, and moves and account changes invalidate usage", async () => {
+  const { entries } = await import("../usage.js");
+  data.clear();
+  const now = Date.now();
+  const t = { address: "aa/t1", labels: {} };
+  programs = [t];
+  const report = used => JSON.stringify({ provider: "claude", at: now, five_hour: { used, resets: now + 100 } });
+  t.labels["shepherd.quota"] = report(10);
+  assert.equal(entries(now)[0].windows[0].used, 10);
+  assert.equal(entries(now + 100)[0].windows[0].rolled, true);
+  assert.equal(entries(now)[0].windows[0].used, 10);
+  t.address = "bb/t1";
+  assert.deepEqual(entries(now)[0].machines, ["bb"]);
+  t.labels["shepherd.quota"] = report(20);
+  assert.equal(entries(now)[0].windows[0].used, 20);
+  programs = [];
+  assert.deepEqual(entries(now), []);
+});

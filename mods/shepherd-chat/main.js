@@ -14,6 +14,9 @@
 // footer shows it), the model (/model) and the effort (/effort), and completes / commands,
 // skills and @ files. Each terminal keeps its own draft, attachments and conversation.
 
+import { findNode, icon } from "./ui.js";
+import { status as gitStatus } from "./git.js";
+import { session as readSession } from "./data.js";
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
 import { agents, terminals, panes, spaces, layout, hc, exec, theme, shared, settings, window, home, appHome, nextCommand, notify, checking } from "herdr";
@@ -94,31 +97,7 @@ async function pasteFiles(path) {
   return files?.code === 0 ? files.stdout.split("\n").map((l) => l.trim()).filter(Boolean) : [];
 }
 
-// A git folder's branch, how far it is from its upstream, and how many files changed:
-//   <git folder>  prints "<branch>\t<ahead>\t<behind>\t<changed>", or nothing outside git.
-const GIT = String.raw`
-cd "$1" 2>/dev/null && git rev-parse --is-inside-work-tree >/dev/null 2>&1 || exit 0
-b=$(git branch --show-current 2>/dev/null); [ -n "$b" ] || b=$(git rev-parse --short HEAD 2>/dev/null)
-ab=$(git rev-list --left-right --count '@{upstream}...HEAD' 2>/dev/null)
-n=$(git status --porcelain 2>/dev/null | wc -l | tr -d ' ')
-printf '%s\t%s\t%s\t%s\n' "$b" "$(echo "$ab" | awk '{print $2}')" "$(echo "$ab" | awk '{print $1}')" "$n"
-`;
-
 let keysBound = false;
-
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
-}
-
-function icon(p, size, color) {
-  if (!p?.icon) return null;
-  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
-}
 
 function shortPath(path, cwd) {
   if (typeof path !== "string") return "";
@@ -261,14 +240,14 @@ function parsePrompt(screen) {
 const newSession = (address) => ({
   address, path: null, items: [], results: new Map(), offset: 0, located: 0, searched: false, error: null,
   mode: null, pending: [], open: new Set(), shown: SHOWN, draft: "", attach: [], catalog: null, files: null, chosen: null,
-  follow: true, used: Date.now(),
+  follow: true,
 });
 
 export default class Chat extends View {
   init(_props, cx) {
     this.sessions = new Map(); // address -> its conversation, draft and attachments
     this.s = null;
-    this.images = new Map(); // ref -> {rel, abs, w, h} | "pending" | "failed"
+    this.images = new Map(); // Only in-flight thumbnails need a shared lookup.
     this.prompt = null;
     this.answered = 0;
     this.menu = null; // the / or @ completion: {type, items, sel, start}
@@ -318,23 +297,17 @@ export default class Chat extends View {
   }
 
   visible() {
-    return find(layout(), "conversation")?.active === "chat-page";
+    return findNode(layout(), "conversation")?.active === "chat-page";
   }
 
   // Makes `address` the shown conversation: the draft and attachments go with the one left.
   use(address) {
     if (this.s?.address === address) return this.s;
     if (this.s) this.s.draft = this.input.value();
-    let s = this.sessions.get(address);
-    if (!s) {
-      s = newSession(address);
-      this.sessions.set(address, s);
-      if (this.sessions.size > SESSIONS) {
-        const old = [...this.sessions.values()].filter((x) => x !== s).sort((a, b) => a.used - b.used)[0];
-        this.sessions.delete(old.address);
-      }
-    }
-    s.used = Date.now();
+    const s = this.sessions.get(address) ?? newSession(address);
+    this.sessions.delete(address);
+    this.sessions.set(address, s);
+    if (this.sessions.size > SESSIONS) this.sessions.delete(this.sessions.keys().next().value);
     this.s = s;
     this.input.set_value(s.draft ?? "");
     this.menu = null;
@@ -347,8 +320,9 @@ export default class Chat extends View {
 
   // A hidden page does nothing: no reads, no screen scraping.
   tick(cx) {
+    if (!this.visible()) return;
     const { address } = this.where();
-    if (!address || !this.visible()) return;
+    if (!address) return;
     const s = this.use(address);
     const agent = agents().find((a) => a.address === address);
     if (agent?.status === "blocked") this.readPrompt(cx, address);
@@ -378,7 +352,7 @@ export default class Chat extends View {
             ? await exec("sh", ["-c", script, "sh", String(pid), s.cwd ?? "", info?.status?.title ?? ""], { on, timeout: 10000 }) : null;
           const path = r?.stdout?.trim().split("\n")[0] || null;
           s.searched = true;
-          if (path && path !== s.path) Object.assign(s, { path, items: [], results: new Map(), offset: 0, shown: SHOWN, follow: true, usage: null, settings: {} });
+          if (path && path !== s.path) Object.assign(s, { path, items: [], results: new Map(), open: new Set(), offset: 0, shown: SHOWN, follow: true, usage: null, settings: {} });
           if (!s.path) return;
         }
         const path = s.path;
@@ -388,7 +362,7 @@ export default class Chat extends View {
         if (path !== s.path) return;
         const out = JSON.parse(r.stdout || "{}");
         if (out.error) throw Error(out.error);
-        if (out.reset) { s.items = []; s.results = new Map(); }
+        if (out.reset) { s.items = []; s.results.clear(); s.open.clear(); }
         s.offset = out.end ?? s.offset;
         s.error = null;
         if (out.items?.length) this.take(s, out.items, cx);
@@ -409,8 +383,8 @@ export default class Chat extends View {
       for (const img of it.images ?? []) this.cacheImage(img, cx);
       if (it.k === "result") {
         // agy names no call: its result goes to the latest call still without one.
-        const of = it.of ?? [...s.items].reverse().find((x) => x.k === "tool" && !s.results.has(x.id))?.id;
-        if (of) s.results.set(of, it);
+        const of = it.of ?? s.items.findLast(x => x.k === "tool" && !s.results.get(x.id))?.id;
+        if (s.results.has(of)) s.results.set(of, it);
         continue;
       }
       if (it.k === "user" && s.pending.length) {
@@ -419,43 +393,52 @@ export default class Chat extends View {
         if (i < 0 && Date.parse(it.ts) >= s.pending[0].at - 5000) i = 0;
         if (i >= 0) s.pending.splice(i, 1);
       }
+      if (it.k === "tool") s.results.set(it.id, null);
       s.items.push(it);
     }
-    if (s.items.length > KEEP) s.items = s.items.slice(-KEEP);
+    if (s.items.length > KEEP) for (const it of s.items.splice(0, s.items.length - KEEP)) {
+      if (it.k !== "tool") continue;
+      s.results.delete(it.id);
+      s.open.delete(it.id);
+      s.open.delete(`grp-${it.id}`);
+    }
     if (s.follow && s === this.s) this.scrollDown = true;
   }
 
   // ---- images ----
 
-  // Saves an image (base64 from the transcript, or a local file) under the app's data folder,
-  // where image() can draw it; the item keeps only its ref.
+  // Metadata lives as long as the message or attachment that displays it.
   cacheImage(img, cx) {
-    if (img.ref) return;
-    img.ref = img.data ? hash(img.data.slice(0, 4096) + img.data.length) : hash(img.path);
+    if (img.thumbnail) return;
+    const ref = img.data ? hash(img.data.slice(0, 4096) + img.data.length) : hash(img.path);
     const data = img.data;
     delete img.data;
-    if (this.images.has(img.ref)) return;
-    this.images.set(img.ref, "pending");
+    img.thumbnail = this.images.get(ref);
+    if (img.thumbnail) return;
+    img.thumbnail = {};
+    this.images.set(ref, img.thumbnail);
     const ext = (img.media?.split("/")[1] ?? img.path?.split(".").pop() ?? "png").replace("jpeg", "jpg").toLowerCase();
-    const rel = `${CACHE}/${img.ref}.${ext}`, abs = `${appHome()}/${rel}`;
+    const rel = `${CACHE}/${ref}.${ext}`, abs = `${appHome()}/${rel}`;
     cx.spawn(async (cx) => {
       try {
         const buf = data ? Buffer.from(data, "base64") : Buffer.from(await fs.readFile(img.path));
         if (data) await fs.writeFile(abs, buf);
         else if ((await exec("cp", [img.path, abs])).code !== 0) throw Error("copy failed");
         const size = imageSize(buf) ?? { w: 320, h: 240 };
-        this.images.set(img.ref, { rel, abs, ...size });
+        Object.assign(img.thumbnail, { rel, abs, ...size });
       } catch {
-        this.images.set(img.ref, "failed");
+        img.thumbnail.failed = true;
+      } finally {
+        this.images.delete(ref);
       }
       cx.notify();
     });
   }
 
   thumb(t, id, img, maxW, maxH) {
-    const c = this.images.get(img.ref);
-    if (!c || c === "pending") return div().id(id).w(Math.min(maxW, 120)).h(Math.min(maxH, 80)).rounded(8).bg(t.hover);
-    if (c === "failed") return div().id(id).px(8).py(4).rounded(6).bg(t.hover).text_size(11).text_color(t.dim).child("image");
+    const c = img.thumbnail;
+    if (!c?.rel && !c?.failed) return div().id(id).w(Math.min(maxW, 120)).h(Math.min(maxH, 80)).rounded(8).bg(t.hover);
+    if (c.failed) return div().id(id).px(8).py(4).rounded(6).bg(t.hover).text_size(11).text_color(t.dim).child("image");
     const k = Math.min(1, maxW / c.w, maxH / c.h);
     return div().id(id).flex_none().rounded(8).overflow_hidden().border(1).border_color(t.border).cursor_pointer()
       .hover((s) => s.opacity(0.85)).tooltip("Open full size")
@@ -605,9 +588,13 @@ export default class Chat extends View {
     s.gitBusy = true;
     s.gitAt = Date.now();
     cx.spawn(async (cx) => {
-      const r = await exec("sh", ["-c", GIT, "sh", s.cwd], { on: machineOf(s.address), timeout: 10000 }).catch(() => null);
-      const [branch, ahead, behind, changed] = (r?.stdout ?? "").trim().split("\t");
-      s.git = branch ? { branch, ahead: Number(ahead) || 0, behind: Number(behind) || 0, changed: Number(changed) || 0 } : null;
+      const location = { on: machineOf(s.address), cwd: s.cwd, timeout: 10000 };
+      const { info } = await gitStatus(exec, location).catch(() => ({}));
+      if (info?.branch === "(detached)") {
+        const head = await exec("git", ["rev-parse", "--short", "HEAD"], location).catch(() => null);
+        info.branch = head?.stdout?.trim();
+      }
+      s.git = info?.branch ? info : null;
       s.gitBusy = false;
       cx.notify();
     });
@@ -936,12 +923,10 @@ export default class Chat extends View {
       this.focusedFor = shown;
       if (shown) cx.timer.after(50, (cx) => { this.input.focus(); this.tick(cx); cx.notify(); });
     }
-    let session = null;
-    try { session = JSON.parse(terminal?.labels?.["shepherd.session"] ?? "null"); } catch {}
     const kind = s?.kind ?? kindOf(agent?.app ?? pane?.app ?? pane?.program?.key);
     const claude = kind === "claude";
     // Others' model, effort and context come from their own transcript.
-    if (!claude) session = { model: s?.settings?.model, effort: s?.settings?.effort, ctx: s?.usage?.ctx, cache: s?.usage?.cache };
+    const session = claude ? readSession(terminal) : { model: s?.settings?.model, effort: s?.settings?.effort, ctx: s?.usage?.ctx, cache: s?.usage?.cache };
     const current = {
       mode: s?.chosen?.mode ?? s?.mode ?? "default",
       model: s?.chosen?.model ?? MODELS.find((m) => m.name === session?.model)?.id ?? null,
@@ -984,16 +969,16 @@ export default class Chat extends View {
     }
 
     const header = h_flex().id("chat-head").h(40).flex_none().px(16).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
-      .when(Boolean(icon(agent?.program ?? pane?.program, 16, t.dim)), (el) => el.child(icon(agent?.program ?? pane?.program, 16, t.dim)))
+      .when(Boolean((agent?.program ?? pane?.program)?.icon), (el) => el.child(icon(agent?.program ?? pane?.program, 16, t.dim)))
       .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child(tabName && !/^\d+$/.test(tabName) ? tabName : name))
       .child(div().flex_none().max_w(320).truncate().text_color(t.dim).child(shortPath(pane?.cwd ?? "", null)))
       .when(Boolean(s?.git), (el) => el.child(h_flex().id("git").flex_none().gap(5).items_center().px(7).h(20).rounded(6).bg(t.hover).text_size(11)
-        .tooltip(`${s.git.branch}${s.git.ahead ? ` · ${s.git.ahead} to push` : ""}${s.git.behind ? ` · ${s.git.behind} to pull` : ""} · ${s.git.changed} changed file${s.git.changed === 1 ? "" : "s"}`)
+        .tooltip(`${s.git.branch}${s.git.ahead ? ` · ${s.git.ahead} to push` : ""}${s.git.behind ? ` · ${s.git.behind} to pull` : ""} · ${s.git.dirty} changed file${s.git.dirty === 1 ? "" : "s"}`)
         .child(svg("mods/workspace-chrome/git-branch.svg").size(11).text_color(t.dim))
         .child(div().max_w(220).truncate().text_color(t.foreground).child(s.git.branch))
         .when(s.git.ahead > 0, (e) => e.child(div().text_color(t.accent).child(`↑${s.git.ahead}`)))
         .when(s.git.behind > 0, (e) => e.child(div().text_color(t.ansi3 ?? t.working).child(`↓${s.git.behind}`)))
-        .when(s.git.changed > 0, (e) => e.child(div().text_color(t.dim).child(`±${s.git.changed}`)))))
+        .when(s.git.dirty > 0, (e) => e.child(div().text_color(t.dim).child(`±${s.git.dirty}`)))))
       .child(div().flex_1())
       .when(working, (el) => el.child(h_flex().gap(5).items_center().text_size(11).text_color(t.working)
         .child(svg("mods/workspace-chrome/spinner.svg").size(11).spin(900)).child("Working")))

@@ -24,33 +24,37 @@
 [ -n "$HC_TERMINAL_ID" ] || exit 0
 command -v jq >/dev/null 2>&1 && command -v hc >/dev/null 2>&1 || exit 0
 
-input=$(cat)
+IFS= read -r -d '' input
 [ -n "$input" ] || exit 0
 
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/shepherd
-mkdir -p "$cache" || exit 0
-key=$(printf '%s' "${HC_SCOPE:-default}-$HC_TERMINAL_ID" | tr -c 'A-Za-z0-9_.-' '_')
-now=$(date +%s)
+[ -d "$cache" ] || mkdir -p "$cache" || exit 0
+key=${HC_SCOPE:-default}-$HC_TERMINAL_ID
+key=${key//[^A-Za-z0-9_.-]/_}
+now=${EPOCHSECONDS:-$(date +%s)}
 
 # The signed-in account, from the Claude config this session uses. The file can be
 # large, so it is read at most every 10 minutes.
 conf=${CLAUDE_CONFIG_DIR:+$CLAUDE_CONFIG_DIR/.claude.json}
 conf=${conf:-$HOME/.claude.json}
-account_cache=$cache/account-$(printf '%s' "$conf" | cksum | cut -d' ' -f1).json
-if [ ! -s "$account_cache" ] || [ -n "$(find "$account_cache" -mmin +10 2>/dev/null)" ]; then
-    if jq -c '.oauthAccount // {} | {id: .accountUuid, email: .emailAddress, org: .organizationName,
-        organizationType: .organizationType, seatTier: .seatTier, tier: .organizationRateLimitTier}' \
-        "$conf" > "$account_cache.$$" 2>/dev/null; then
-        mv "$account_cache.$$" "$account_cache"
-    else
-        rm -f "$account_cache.$$"
+account='{}'
+if [ -s "$conf" ]; then
+    sum=$(printf '%s' "$conf" | cksum)
+    account_cache=$cache/account-${sum%% *}.json
+    if [ ! -s "$account_cache" ] || [ -n "$(find "$account_cache" -mmin +10 2>/dev/null)" ]; then
+        if jq -c '.oauthAccount // {} | {id: .accountUuid, email: .emailAddress, org: .organizationName,
+            organizationType: .organizationType, seatTier: .seatTier, tier: .organizationRateLimitTier}' \
+            "$conf" > "$account_cache.$$" 2>/dev/null; then
+            mv "$account_cache.$$" "$account_cache"
+        else
+            rm -f "$account_cache.$$"
+        fi
     fi
+    [ ! -s "$account_cache" ] || account=$(<"$account_cache")
 fi
-account=$(cat "$account_cache" 2>/dev/null)
-[ -n "$account" ] || account='{}'
 
 # Antigravity names its thinking level in the model's name: "Gemini 4 Neon (Medium)".
-session=$(jq -c '(.model.display_name // null) as $name
+lines=$(jq -cr --argjson account "$account" '((.model.display_name // null) as $name
   | ($name // "" | capture("^(?<model>.*\\S)\\s*\\((?<effort>[A-Za-z][A-Za-z -]*)\\)$")? // null) as $split
   | {
     v: 1,
@@ -67,9 +71,7 @@ session=$(jq -c '(.model.display_name // null) as $name
     pr: (if (.pr.number | type) == "number" then
         {n: .pr.number, url: (.pr.url // null), state: (.pr.review_state // null), kind: (.pr.kind // null)}
         else null end)
-}' <<<"$input" 2>/dev/null) || exit 0
-
-quota=$(jq -c --argjson account "$account" '
+}), (
     def window: if (.used_percentage | type) == "number"
         then {used: .used_percentage, resets: (.resets_at // null)} else null end;
     (.rate_limits // {}) as $r
@@ -87,7 +89,9 @@ quota=$(jq -c --argjson account "$account" '
                 resets: (.value.reset_time // null)}]}
         | if (.windows | length) > 0 then . else empty end
       else empty end
-' <<<"$input" 2>/dev/null)
+    | .provider, .
+)' <<<"$input" 2>/dev/null) || exit 0
+{ IFS= read -r session; read -r provider; IFS= read -r quota; } <<<"$lines"
 
 # Antigravity: while its language server can be reached, its quota summary replaces the
 # status line's numbers (they are per model; the summary is per group, as /usage
@@ -132,7 +136,7 @@ agy_rpc() { # method, address, token
     printf 'x-codeium-csrf-token: %s\n' "$3" | curl -fsS -m 4 -X POST -H @- -H 'Content-Type: application/json' \
         -d '{}' "http://$2/exa.language_server_pb.LanguageServerService/$1" 2>/dev/null
 }
-if [ "$(jq -r '.provider // empty' <<<"$quota" 2>/dev/null)" = antigravity ] && command -v curl >/dev/null 2>&1; then
+if [ "$provider" = antigravity ] && command -v curl >/dev/null 2>&1; then
     agy=$(agy_ancestor)
     if [ -n "$agy" ]; then
         endpoint_file=$cache/agy-ls-$agy
@@ -180,13 +184,13 @@ fi
 
 state=$cache/report-$key
 signature="$session|$quota"
-if [ "$signature" = "$(cat "$state" 2>/dev/null)" ]; then
+if [ -s "$state" ] && [ "$signature" = "$(<"$state")" ]; then
     written=$(stat -c %Y "$state" 2>/dev/null || stat -f %m "$state" 2>/dev/null || echo 0)
     [ $((now - written)) -lt 300 ] && exit 0
 fi
 
 labels=("shepherd.session=$session")
 if [ -n "$quota" ]; then
-    labels+=("shepherd.quota=$(jq -c --argjson at "$now" '. + {at: $at}' <<<"$quota")")
+    labels+=("shepherd.quota={\"at\":$now,${quota#\{}")
 fi
 hc label "$HC_TERMINAL_ID" "${labels[@]}" >/dev/null 2>&1 && printf '%s' "$signature" > "$state"

@@ -2,17 +2,11 @@
 // sheet-side shows "Search or run"), then the picker, the workspace list's sort and the
 // sidebar toggle. The toggle folds to the rail or hides, as the sidebar_button option says.
 
+import { findNode } from "./ui.js";
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, run, openOverlay, window, shared, keys, layout } from "herdr";
-import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
-
-// The same list and shared key as workspace-agents.
-const SORTS = [
-  { id: "priority", label: "Priority", icon: "clock" },
-  { id: "grouped", label: "Grouped by space", icon: "layers" },
-];
-const sortOf = () => SORTS.find((s) => s.id === shared("agents.sort")) ?? SORTS[1];
+import { theme, run, openOverlay, window, keys, layout } from "herdr";
+import { sortOf, SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, sidebarMode, rememberWidth, toggleSidebar } from "./sidebar.js";
 
 // Herdr's sheet-side shortcut label, so the palette's keys read the same here.
 function formatShortcut(keys, mac) {

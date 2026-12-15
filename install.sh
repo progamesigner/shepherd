@@ -56,12 +56,16 @@ install_cli () {
         chmod +x "$dest"
     done
 
-    # Existing hooks may still call the original names.
-    for name in shepherd shepherd-report shepherd-handoff shepherd-codex-statusline shepherd-copilot-status; do
-        dest="$TARGET/.local/bin/$name"
-        ensure "$dest"
-        cp "$ROOT/bin/shepherd" "$dest"
-        chmod +x "$dest"
+    cli="$TARGET/.local/bin/shepherd"
+    ensure "$cli"
+    cp "$ROOT/bin/shepherd" "$cli"
+    chmod +x "$cli"
+
+    # Keep older hooks working without installing five copies of the dispatcher.
+    for name in report handoff codex-statusline copilot-status; do
+        ensure "$cli-$name"
+        printf '#!/bin/sh\nexec "${0%%/*}/../libexec/shepherd/%s" "$@"\n' "$name" > "$cli-$name"
+        chmod +x "$cli-$name"
     done
 
     # Copilot CLI reports its status to herdr-core through this hook (it has no OSC 7501

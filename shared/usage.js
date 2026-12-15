@@ -80,18 +80,17 @@ const runs = (re) => (a) => [
 
 // Every program that might hold a login: Herdr's agents, then every terminal pane (with
 // its pane's program and its terminal's own fields), one per address.
-function running() {
-  const byAddress = new Map();
-  for (const a of agents()) if (a.address) byAddress.set(a.address, a);
-  const terminalByAddress = new Map(terminals().map((t) => [t.address, t]));
-  for (const p of panes()) {
-    if (!p.terminal || byAddress.has(p.terminal)) continue;
-    byAddress.set(p.terminal, { ...terminalByAddress.get(p.terminal), address: p.terminal, program: p.program });
-  }
-  for (const t of terminals()) if (t.address && !byAddress.has(t.address)) byAddress.set(t.address, t);
-  return [...byAddress.values()];
+function running(terms, active, ps) {
+  const byAddress = new Map(), extra = new Map();
+  for (const a of active) if (a.address) byAddress.set(a.address, a);
+  for (const t of terms) if (!byAddress.has(t.address)) extra.set(t.address, t);
+  for (const p of ps) if (p.terminal && !byAddress.has(p.terminal))
+    byAddress.set(p.terminal, { ...extra.get(p.terminal), address: p.terminal, program: p.program });
+  for (const [id, t] of extra) if (id && !byAddress.has(id)) byAddress.set(id, t);
+  return byAddress.values();
 }
-const providerOf = (a) => (a ? Object.keys(PROVIDERS).find((p) => PROVIDERS[p].is(a)) : undefined);
+
+const providerOf = (a) => (a ? ORDER.find((p) => PROVIDERS[p].is(a)) : undefined);
 
 // In display order. `fallback`: asked on the login's machine when no label is fresh.
 const PROVIDERS = {
@@ -127,27 +126,53 @@ function fromLabel(terminal) {
   };
 }
 
-// Status lines can have newer numbers but less plan information than the usage endpoint.
-function entries(now) {
+// Only keep decoded labels for the current terminal list. A reset needs no new label.
+const reports = [];
+let last;
+function entries(now, terms = terminals()) {
+  const store = shared(keys.quota), saved = JSON.stringify(store);
+  let changed = reports.length !== terms.length;
+  reports.length = terms.length;
+  terms.forEach((t, i) => {
+    const raw = t.labels?.[keys.quota], prev = reports[i];
+    if (prev && t.address === prev.address && raw === prev.raw) return;
+    reports[i] = { address: t.address, raw, entry: fromLabel(t) };
+    changed = true;
+  });
+  if (!changed && last && now >= last.at && now < last.reset && saved === last.saved) return last.list;
+
+  let reset = Infinity;
   const byKey = new Map();
-  const add = (e) => {
+  const add = e => {
     if (!e) return;
     const old = byKey.get(e.key);
-    const machines = [...new Set([...(old?.machines ?? []), ...(e.machines ?? [])])];
-    const [latest, prior] = old && old.at >= e.at ? [old, e] : [e, old];
-    const sameOrg = !latest.account?.org || !prior?.account?.org || latest.account.org === prior.account.org;
-    const previous = sameOrg ? prior : null;
-    const account = { ...previous?.account, ...latest.account };
-    byKey.set(e.key, { ...latest, account, machines, plan: latest.plan ?? previous?.plan });
+    if (!old) {
+      byKey.set(e.key, { ...e, machines: [...(e.machines ?? [])] });
+      return;
+    }
+    const machines = old.machines;
+    for (const m of e.machines ?? []) if (!machines.includes(m)) machines.push(m);
+    const latest = old.at >= e.at ? old : e, prior = latest === old ? e : old;
+    const org = latest.account?.org;
+    if (org && prior.account?.org && org !== prior.account.org) {
+      if (latest !== old) byKey.set(e.key, { ...latest, machines });
+      return;
+    }
+    const account = { ...prior.account, ...latest.account }, plan = latest.plan ?? prior.plan;
+    if (latest !== old) byKey.set(e.key, { ...latest, machines, account, plan });
+    else { old.account = account; old.plan = plan; }
   };
-  for (const e of Object.values(shared(keys.quota) ?? {})) add(e);
-  for (const t of terminals()) add(fromLabel(t));
+  for (const e of Object.values(store ?? {})) add(e);
+  for (const report of reports) add(report.entry);
   for (const e of byKey.values()) {
+    for (const w of windowsOf(e)) if (w.resets > now) reset = Math.min(reset, w.resets);
     e.plan = planName(e.provider, e.plan, e.account);
     e.windows = windowsOf(e).map((w) => (w.resets && w.resets <= now ? { ...w, used: null, resets: null, rolled: true } : w));
   }
   const rank = (p) => (ORDER.includes(p) ? ORDER.indexOf(p) : ORDER.length);
-  return [...byKey.values()].sort((a, b) => (a.provider === b.provider ? b.at - a.at : rank(a.provider) - rank(b.provider)));
+  const list = [...byKey.values()].sort((a, b) => (a.provider === b.provider ? b.at - a.at : rank(a.provider) - rank(b.provider)));
+  last = { list, at: now, reset, saved };
+  return list;
 }
 
 const who = (e) => e.account?.email || e.account?.name || e.account?.org || (e.machines?.[0] ? e.machines[0] : "this computer");
@@ -198,10 +223,10 @@ function runsOut(key, w, at, now) {
 // Shares every account, most urgent first, with the terminals drawing on it: its own label's
 // account, else the account of its provider on its machine. Mods cannot import each other.
 function publish() {
-  const now = Date.now(), list = entries(now), byAddress = new Map(terminals().map((t) => [t.address, t]));
+  const terms = terminals(), now = Date.now(), list = entries(now, terms), byAddress = new Map(reports.map(r => [r.address, r.entry]));
   const users = new Map(list.map((e) => [e.key, []]));
-  for (const a of running()) {
-    const own = fromLabel(byAddress.get(a.address)), p = providerOf(a);
+  for (const a of running(terms, agents(), panes())) {
+    const own = byAddress.get(a.address), p = !own && providerOf(a);
     const key = own?.key ?? (p && list.find((e) => e.provider === p && e.machines?.includes(machineOf(a.address)))?.key);
     users.get(key)?.push(a.address);
   }
@@ -244,13 +269,13 @@ export class Usage {
   fallback(cx, manual = false) {
     if (!window()) return; // `herdr-app check` renders without a window.
     const now = Date.now();
-    const fresh = new Set();
-    for (const t of terminals()) {
+    const fresh = new Set(), terms = terminals();
+    for (const t of terms) {
       const e = fromLabel(t);
       if (e && now - e.at < FRESH_MS) fresh.add(`${machineOf(t.address)}|${e.provider}`);
     }
     const wanted = new Set(), reporting = new Set();
-    for (const a of running()) {
+    for (const a of running(terms, agents(), panes())) {
       for (const [p, def] of Object.entries(PROVIDERS)) {
         const job = `${machineOf(a.address)}|${p}`;
         if (!def.is(a)) continue;

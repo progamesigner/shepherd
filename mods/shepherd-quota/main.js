@@ -9,10 +9,11 @@
 // what is used with how much of the window has gone by: well ahead of the clock runs
 // out early. A card's bar marks how much of the window's time is left.
 
+import { findNode, icon, inTime } from "./ui.js";
 import * as host from "herdr";
 import * as fs from "fs/promises";
 import { openScreen } from "./screens.js";
-import { View, div, svg, image } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, machines, spaces, run, theme, shared, setShared, openOverlay, closeOverlay, props, home, layout, updates } from "herdr";
 import { keys as dataKeys } from "./data.js";
@@ -28,15 +29,6 @@ const ACTIONS = {
   machines: () => run("mod.open", { name: "machine-add" }),
 };
 
-function findSidebar(node) {
-  if (node?.id === "sidebar") return node;
-  for (const child of node?.children ?? []) {
-    const found = findSidebar(child);
-    if (found) return found;
-  }
-  return null;
-}
-
 // What the foot shows for the focused pane: quota when supported, otherwise its live context.
 function pathLabel(path) {
   if (!path) return "";
@@ -46,15 +38,15 @@ function pathLabel(path) {
   return clean.split(/[\\/]/).at(-1) || path;
 }
 
-function subject(list) {
+function subject(list, terms, active, ps) {
   const f = focused();
   if (!f) return { terminal: true, label: "Terminal", cwd: null };
-  const pane = f.pane ? panes().find((p) => p.pane === f.pane) : null;
+  const pane = f.pane ? ps.find((p) => p.pane === f.pane) : null;
   const address = pane?.terminal ?? f.terminal ?? f.agent;
-  const terminal = address && terminals().find((t) => t.address === address);
+  const terminal = address && terms.find((t) => t.address === address);
   const own = terminal && fromLabel(terminal);
   if (own) return { entry: list.find((e) => e.key === own.key) ?? own };
-  const agent = address && (agents().find((a) => a.address === address)
+  const agent = address && (active.find((a) => a.address === address)
     ?? { ...terminal, address, program: pane?.program });
   const program = agent?.program ?? pane?.program;
   const cwd = pane?.cwd ?? f.cwd ?? terminal?.cwd ?? null;
@@ -75,12 +67,6 @@ function ago(ms, now) {
   return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 48 * 60 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
 }
 
-function inTime(ms, now) {
-  if (!ms) return null;
-  const m = Math.max(0, Math.round((ms - now) / 60000));
-  return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.round(m / 1440)}d`;
-}
-
 const leftColor = (t, l) => (l === null ? t.dim : l <= 10 ? t.blocked : l <= 50 ? t.ansi3 ?? t.working : t.accent);
 
 function pace(w, span, now) {
@@ -90,23 +76,9 @@ function pace(w, span, now) {
   return d > 10 ? "ahead of pace" : d < -10 ? "under pace" : "on pace";
 }
 
-// A program's icon from the app's program table: a one-color glyph or a picture.
-function programIcon(t, p, size) {
-  if (!p?.icon) return null;
-  return p.tint ? svg(p.icon).size(size).flex_none().text_color(t.foreground) : image(p.icon).w(size).h(size).flex_none();
-}
-
 // A plain shell's badge, as the Shepherd sidebar draws it.
 const terminalIcon = (t, size) => div().size(size).flex_none().flex().items_center().justify_center()
   .rounded(3).border(1.5).border_color(t.input ?? t.border).text_size(size * 0.47).font_bold().text_color(t.dim).child(">_");
-
-// The provider's program icon from a running agent, else its initial.
-function providerIcon(t, provider, size) {
-  const p = running().find((a) => a.program?.icon && PROVIDERS[provider]?.is(a))?.program;
-  if (p?.icon) return p.tint ? svg(p.icon).size(size).flex_none().text_color(t.foreground) : image(p.icon).w(size).h(size).flex_none();
-  return div().size(size).flex_none().flex().items_center().justify_center().text_size(size * 0.6).font_bold().text_color(t.foreground)
-    .child((PROVIDERS[provider]?.name ?? provider)[0]?.toUpperCase() ?? "?");
-}
 
 export default class Quota extends View {
   init(_props, cx) {
@@ -128,6 +100,14 @@ export default class Quota extends View {
     this.usage = new Usage(cx);
   }
 
+  // The provider's program icon from a running agent, else its initial.
+  providerIcon(t, provider, size) {
+    const p = this.icons.get(provider);
+    if (p?.icon) return icon(p, size, t.foreground);
+    return div().size(size).flex_none().flex().items_center().justify_center().text_size(size * 0.6).font_bold().text_color(t.foreground)
+      .child((PROVIDERS[provider]?.name ?? provider)[0]?.toUpperCase() ?? "?");
+  }
+
   // The foot's one line: icon, then what each window has left as a short bar.
   compact(t, e) {
     const mini = (id, label, w) => {
@@ -143,7 +123,7 @@ export default class Quota extends View {
     const named = e.windows.filter((w) => w.short);
     const shown = (named.length ? named : e.windows).slice(0, 2);
     return h_flex().w_full().gap(10).items_center().min_w(0).overflow_hidden()
-      .child(providerIcon(t, e.provider, 14))
+      .child(this.providerIcon(t, e.provider, 14))
       .children(shown.map((w) => mini(`${e.key}-${w.id}`, w.short ?? w.label, w)))
       .when(e.provider === "antigravity" && e.windows.length > shown.length, (el) =>
         el.child(div().flex_none().text_size(10).text_color(t.dim).child(`+${e.windows.length - shown.length}`)));
@@ -198,7 +178,7 @@ export default class Quota extends View {
         cx.notify();
       })
       .child(h_flex().gap(12).items_start().min_w(0)
-        .child(div().size(28).flex_none().rounded(7).bg(t.hover).flex().items_center().justify_center().child(providerIcon(t, e.provider, 16)))
+        .child(div().size(28).flex_none().rounded(7).bg(t.hover).flex().items_center().justify_center().child(this.providerIcon(t, e.provider, 16)))
         .child(v_flex().w(190).flex_none().min_w(0).gap(1).tooltip(`${plan} · ${name}`)
           .child(div().min_w(0).truncate().text_size(12.5).font_semibold().text_color(t.foreground).child(plan))
           .child(h_flex().gap(6).items_center().min_w(0)
@@ -242,7 +222,7 @@ export default class Quota extends View {
         .hover((s) => s.bg(t.hover))
         .on_mouse_down("left", stop)
         .on_click((_e, cx) => { this.filter = id; this.saveView(); cx.notify(); })
-        .when(id !== "all", (el) => el.child(providerIcon(t, id, 12)))
+        .when(id !== "all", (el) => el.child(this.providerIcon(t, id, 12)))
         .child(label)
         .child(div().text_color(t.dim).child(String(n)));
     };
@@ -291,7 +271,7 @@ export default class Quota extends View {
           this.expanded.add(top.e.key);
           cx.notify();
         })
-        .child(providerIcon(t, top.e.provider, 14))
+        .child(this.providerIcon(t, top.e.provider, 14))
         .child(div().flex_none().font_medium().text_color(t.foreground).child(`${top.u.w.label} ${Math.round(topLeft)}% left`))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted)
           .child(`${top.e.plan || PROVIDERS[top.e.provider].name} · ${who(top.e)}`))
@@ -321,9 +301,9 @@ export default class Quota extends View {
 
   machineMenu(t) {
     const close = () => closeOverlay(props().overlay);
-    const active = spaces().find((space) => space.active)?.machine ?? null;
+    const all = spaces(), active = all.find((space) => space.active)?.machine ?? null;
     const byMachine = new Map([[null, null]]);
-    for (const space of spaces()) {
+    for (const space of all) {
       const name = space.machine ?? null;
       if (!byMachine.get(name) || space.active) byMachine.set(name, space);
     }
@@ -350,8 +330,8 @@ export default class Quota extends View {
   }
 
   machineButton(t, narrow) {
-    const machine = spaces().find((space) => space.active)?.machine ?? null;
-    const count = new Set([null, ...spaces().map((space) => space.machine ?? null), ...machines().map((item) => item.name).filter(Boolean)]).size;
+    const all = spaces(), machine = all.find((space) => space.active)?.machine ?? null;
+    const count = new Set([null, ...all.map((space) => space.machine ?? null), ...machines().map((item) => item.name).filter(Boolean)]).size;
     return h_flex().id("machines").h(28).min_w(0).gap(7).items_center().rounded(6)
       .when(narrow, (el) => el.w(22).flex_none().justify_center())
       .when(!narrow, (el) => el.flex_1().px(8))
@@ -370,23 +350,34 @@ export default class Quota extends View {
   render(cx) {
     const t = theme();
     const now = Date.now();
-    const list = entries(now);
     if (props()?.machineMenu) return this.machineMenu(t);
-    if (props()?.all) return this.usageWindow(t, list, now);
+    const terms = terminals(), active = agents(), ps = panes();
+    const list = entries(now, terms);
+    const all = props()?.all, focus = all ? null : subject(list, terms, active, ps);
+    const wanted = new Set(all ? list.map(e => e.provider) : [focus.entry?.provider ?? focus.provider].filter(Boolean));
+    this.icons = new Map();
+    if (wanted.size) for (const a of running(terms, active, ps)) {
+      if (!a.program?.icon) continue;
+      for (const id of wanted) if (PROVIDERS[id]?.is(a)) {
+        this.icons.set(id, a.program);
+        wanted.delete(id);
+      }
+      if (!wanted.size) break;
+    }
+    if (all) return this.usageWindow(t, list, now);
     this.usage.update(cx);
-    const focus = subject(list);
     // The rail (a sidebar under 160 px): the quota's icon, then the two buttons side by side.
-    const narrow = (findSidebar(layout())?.size?.px ?? 268) < 160;
+    const narrow = (findNode(layout(), "sidebar")?.size?.px ?? 268) < 160;
     const settings = this.footButton(t, "settings", "Settings", "settings", null, ACTIONS.settings).relative()
       .when(narrow, (el) => el.w(22))
       .when(Boolean(updates()?.app?.ready), (el) => el.child(div().absolute().top(4).right(4).size(5).rounded_full().bg(t.accent)));
-    const line = narrow ? h_flex().flex_1().justify_center().child(focus.entry ? providerIcon(t, focus.entry.provider, 14) : focus.provider ? (programIcon(t, focus.program, 14) ?? providerIcon(t, focus.provider, 14)) : terminalIcon(t, 14))
+    const line = narrow ? h_flex().flex_1().justify_center().child(focus.entry ? this.providerIcon(t, focus.entry.provider, 14) : focus.provider ? (icon(focus.program, 14, t.foreground) ?? this.providerIcon(t, focus.provider, 14)) : terminalIcon(t, 14))
       : focus.entry ? div().flex_1().min_w(0).child(this.compact(t, focus.entry))
       : focus.provider ? h_flex().flex_1().min_w(0).gap(8).items_center()
-        .child(programIcon(t, focus.program, 14) ?? providerIcon(t, focus.provider, 14))
+        .child(icon(focus.program, 14, t.foreground) ?? this.providerIcon(t, focus.provider, 14))
         .child(div().min_w(0).truncate().text_size(11).text_color(t.dim).child("Waiting for quota"))
       : h_flex().flex_1().min_w(0).gap(8).items_center()
-        .child(focus.program?.icon && !focus.program.shell ? programIcon(t, focus.program, 14) : terminalIcon(t, 14))
+        .child(focus.program?.icon && !focus.program.shell ? icon(focus.program, 14, t.foreground) : terminalIcon(t, 14))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(focus.label || "Terminal"));
     const tooltip = focus.entry ? `Usage of every account${now - focus.entry.at > STALE_MS ? ` · stale data, updated ${ago(focus.entry.at, now)}` : ""}`
       : focus.provider ? (this.usage.errors.get(`${focus.machine}|${focus.provider}`)

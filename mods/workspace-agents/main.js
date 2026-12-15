@@ -17,27 +17,20 @@
 //   shepherd.session    model, effort, cache and pull request from `shepherd report`
 //   shepherd.snooze     {"until": ms, "from": status}: hidden in Snoozed until then
 
+import { findNode, icon } from "./ui.js";
 import { label as jsonLabel } from "./data.js";
+import { descendants } from "./tree.js";
 import { journal } from "./journal.js";
-import { View, div, image, svg } from "gpui-kit";
+import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
-import { agents, terminals, panes, focused, spaces, run, hc, exec, notify, theme, shared, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, layoutOptions, home } from "herdr";
-import { SpaceState, assignColors, avatarFill, gitTail, chevron } from "./spaces.js";
-import { toggleSidebar } from "./sidebar.js";
+import { agents, terminals, panes, focused, spaces, run, hc, exec, notify, theme, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, layoutOptions, home } from "herdr";
+import { SpaceState, assignColors, gitTail, chevron } from "./spaces.js";
+import { SORTS, sortOf, toggleSidebar } from "./sidebar.js";
 import { badgeFor, safeURL } from "./badges.js";
-
-function find(node, id) {
-  if (node?.id === id) return node;
-  for (const child of node?.children ?? []) {
-    const found = find(child, id);
-    if (found) return found;
-  }
-  return null;
-}
 
 // The sidebar's rail goes by its width, not a flag.
 const WIDE = 160;
-const narrow = () => (find(layout(), "sidebar")?.size?.px ?? Infinity) < WIDE;
+const narrow = () => (findNode(layout(), "sidebar")?.size?.px ?? Infinity) < WIDE;
 
 function helperChoices() {
   try {
@@ -137,18 +130,8 @@ const kidStatus = (k, listed) => {
   const s = listed.get(k.address) ?? k.status;
   return s === "error" ? "blocked" : s === "done" ? "idle" : s;
 };
-const SORTS = [
-  { id: "priority", label: "Priority", icon: "clock" },
-  { id: "grouped", label: "Grouped by space", icon: "layers" },
-];
 const SECTION = { 4: "Needs you", 3: "Done", 2: "Working", 1: "Idle" };
 const SECTION_STATUS = { 4: "blocked", 3: "done", 2: "working" };
-
-// The agent's icon from the app's program table: a one-color glyph or a picture.
-function icon(p, size, color) {
-  if (!p?.icon) return null;
-  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
-}
 
 export default class Agents extends View {
   init(_props, cx) {
@@ -178,8 +161,9 @@ export default class Agents extends View {
     this.snoozeMoved = new Set();
     this.waking = new Set();
     cx.timer.every(30000, (cx) => {
-      this.processTabNameRequests(cx);
-      this.processSpaceNameRequests(cx);
+      const all = terminals(), sp = spaces(), ps = panes();
+      this.processTabNameRequests(cx, all, ps, sp);
+      this.processSpaceNameRequests(cx, all, sp, ps);
       // Snoozes run out on time even when nothing else redraws the list.
       cx.notify();
     });
@@ -204,7 +188,7 @@ export default class Agents extends View {
     return groups;
   }
 
-  processSpaceNameRequests(cx, allTerminals = terminals(), allSpaces = spaces(), allPanes = panes()) {
+  processSpaceNameRequests(cx, allTerminals, allSpaces, allPanes) {
     this.closeDefaultTabs(allSpaces, allPanes);
     const groups = this.collectSpaceNameRequests(allTerminals);
     for (const key of this.spaceNamePending.keys()) if (!groups.has(key)) this.spaceNamePending.delete(key);
@@ -279,6 +263,7 @@ export default class Agents extends View {
   }
 
   collectTabNameRequests(allTerminals, allPanes, allSpaces) {
+    if (!allTerminals.some(t => TAB_NAME_LABELS.some(key => t.labels?.[key]))) return new Map();
     const terminalByAddress = new Map(allTerminals.map((terminal) => [terminal.address, terminal]));
     const paneByTerminal = new Map(allPanes.filter((pane) => pane.terminal).map((pane) => [pane.terminal, pane]));
     const tabsByID = new Map(allSpaces.flatMap((space) => space.tabs ?? []).map((tab) => [tab.id, tab]));
@@ -329,8 +314,8 @@ export default class Agents extends View {
     }
   }
 
-  processTabNameRequests(cx) {
-    const requests = this.collectTabNameRequests(terminals(), panes(), spaces());
+  processTabNameRequests(cx, all, ps, sp) {
+    const requests = this.collectTabNameRequests(all, ps, sp);
     if (!requests.size) return;
     cx.spawn(async (cx) => {
       for (const [tabID, group] of requests) await this.processTabNameGroup(cx, tabID, group);
@@ -541,18 +526,6 @@ export default class Agents extends View {
 
   peek(addr) {
     run("terminal.peek", { terminal: addr });
-  }
-
-  // Live sub-agents of `addr`, depth first, each with the tree lines in front of it.
-  tree(all, addr, lead = []) {
-    const kids = all.filter((k) => k.parent === addr && k.state === "live");
-    return kids.flatMap((k, i) => {
-      const last = i === kids.length - 1;
-      return [
-        { t: k, lines: [...lead, last ? "└" : "├"] },
-        ...this.tree(all, k.address, [...lead, last ? "" : "│"]),
-      ];
-    });
   }
 
   subRow(t, s, shown, compact) {
@@ -874,10 +847,10 @@ export default class Agents extends View {
       .child(tree
         ? h_flex().w(18).flex_none().justify_center().child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim))
         : layoutOptions().space_marks === "letter"
-          ? h_flex().size(18).flex_none().rounded(5).bg(avatarFill(t, w.id)).items_center().justify_center()
+          ? h_flex().size(18).flex_none().rounded(5).bg(this.avatarFill(t, w.id)).items_center().justify_center()
             .text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")
           : h_flex().w(18).flex_none().items_center().justify_center()
-            .child(div().size(8).rounded_full().bg(avatarFill(t, w.id))))
+            .child(div().size(8).rounded_full().bg(this.avatarFill(t, w.id))))
       .child(div().flex_none().max_w(120).truncate().font_medium().text_color(w.active ? t.foreground : t.muted).child(w.name))
       .child(div().flex_1())
       .when(Boolean(g), (el) => el.child(gitTail(t, g, tree, w.name)))
@@ -968,15 +941,20 @@ export default class Agents extends View {
     const paneByID = new Map(allPanes.map((pane) => [pane.pane, pane]));
     const tabByID = new Map(allSpaces.flatMap((space) => space.tabs ?? []).map((tab) => [tab.id, tab]));
     const spaceOfTab = new Map(allSpaces.flatMap((space) => (space.tabs ?? []).map((tab) => [tab.id, space.id])));
-    const paneCount = new Map();
+    const paneCount = new Map(), byTab = new Map();
     // Terminals only: a mod pane (a chat, a viewer) is not a row of its own.
-    for (const pane of allPanes) if (pane.terminal) paneCount.set(pane.tab, (paneCount.get(pane.tab) ?? 0) + 1);
+    for (const pane of allPanes) {
+      if (!byTab.has(pane.tab)) byTab.set(pane.tab, []);
+      byTab.get(pane.tab).push(pane);
+      if (pane.terminal) paneCount.set(pane.tab, (paneCount.get(pane.tab) ?? 0) + 1);
+    }
     const multi = new Set([...paneCount].filter(([, n]) => n > 1).map(([tab]) => tab));
     const gitFor = p => p?.cwd && this.sp.git[JSON.stringify([p.terminal?.includes("/") ? p.terminal.split("/")[0] : null, p.cwd])];
-    const ctx = { terminalByAddress, tabByID, spaceOfTab, gitFor, multi, focusedPane: focused()?.pane ?? null };
-    assignColors();
+    const focus = focused();
+    const ctx = { terminalByAddress, tabByID, spaceOfTab, gitFor, multi, focusedPane: focus?.pane ?? null };
+    this.avatarFill = assignColors(allSpaces);
     this.migratePins(all);
-    const shown = focused()?.agent;
+    const shown = focus?.agent;
     const now = Date.now();
     this.track(list, now);
     this.journal(list, now);
@@ -996,7 +974,13 @@ export default class Agents extends View {
     list = list.filter((a) => !isSnoozed(a));
 
     const byPriority = sort.id === "priority";
-    const urgency = new Map(list.map((a) => [a.address, Math.max(this.rank(a), ...this.tree(all, a.address).map((s) => RANK[kidStatus(s.t, this.listed)] ?? 0))]));
+    const children = descendants(all);
+    const urgency = new Map();
+    if (byPriority) for (const a of list) {
+      let rank = this.rank(a);
+      for (const { t } of children(a.address)) rank = Math.max(rank, RANK[kidStatus(t, this.listed)] ?? 0);
+      urgency.set(a.address, rank);
+    }
     const rankOf = (a) => urgency.get(a.address);
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
     const pinned = list.filter((a) => a.pinned);
@@ -1006,7 +990,7 @@ export default class Agents extends View {
 
     // `at` keys a row by where it's drawn: a pinned one shows twice, in Pinned and in its space.
     const withKids = (a, i, at = "", grouped = false) => {
-      const subs = collapsed ? [] : this.tree(all, a.address);
+      const subs = collapsed ? [] : children(a.address);
       const r = row(a, i, subs, at, grouped);
       const forced = subs.some((s) => kidStatus(s.t, this.listed) === "blocked");
       if (helpersFolded(a.address) && !forced) return [r];
@@ -1156,13 +1140,13 @@ export default class Agents extends View {
       // in Pinned); agents placed nowhere else follow.
       const byPane = new Map([...pinned, ...rest].map((a) => [a.pane, a]));
       const placed = new Set();
-      const ordered = this.sp.ordered();
+      const ordered = this.sp.ordered(allSpaces, allPanes);
       // A tab with several panes gets a head row, its panes indented under it.
       const membersOf = (w) => (w.tabs ?? []).flatMap((tab) => {
-        const rows = allPanes.filter((p) => p.tab === tab.id).flatMap((p) => {
+        const rows = (byTab.get(tab.id) ?? []).flatMap((p) => {
           const a = byPane.get(p.pane);
           if (a) { placed.add(a.address); return [item(a)]; }
-          return termPanes.includes(p) ? [{ p }] : [];
+          return p.terminal && !agentPane.has(p.pane) ? [{ p }] : [];
         });
         if (!multi.has(tab.id) || rows.length === 0) return rows;
         return [{ head: tab, count: paneCount.get(tab.id) }, ...rows.map((it) => ({ ...it, grouped: true }))];
@@ -1174,7 +1158,7 @@ export default class Agents extends View {
         return [
           this.spaceHeader(t, r, members.filter((it) => !it.head)),
           ...(open ? [h_flex().flex_none().items_stretch().pl(12).gap(2)
-            .child(div().w(2).flex_none().my(2).rounded(1).bg(avatarFill(t, r.w.id)).opacity(0.55))
+            .child(div().w(2).flex_none().my(2).rounded(1).bg(this.avatarFill(t, r.w.id)).opacity(0.55))
             .child(v_flex().flex_1().min_w(0).children(members.map((it, i) => {
               const tab = it.head ? it.head.id : it.a ? it.a.tab : it.p.tab;
               const key = it.head ? `th-${it.head.id}` : it.a ? `ag-${it.a.address}` : `pane-${it.p.pane}`;

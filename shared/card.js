@@ -1,6 +1,6 @@
 // What a pane header shows about its agent, and its hover card: shared by pane headers and the tab bar.
-import { accounts, accountFor, label } from "./data.js";
-export { label };
+import { inTime } from "./ui.js";
+import { accounts, accountFor, session as readSession } from "./data.js";
 import { div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { shared, home, exec, window } from "herdr";
@@ -12,14 +12,15 @@ export const WARN_AT = 80;
 export const QUOTA_AT = 70;
 const tokens = (n) => (n >= 1e6 ? `${+(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : String(n));
 
-function inTime(ms, now) {
-  const m = Math.max(0, Math.round((ms - now) / 60000));
-  return m < 60 ? `${m}m` : m < 48 * 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${Math.round(m / 1440)}d`;
-}
-
-// The account this terminal draws on, as shepherd-quota shares it.
-export function account(address) {
-  return accountFor(accounts(shared), address);
+// A shell left behind by an agent still carries its labels.
+export function header(pane, terminal) {
+  const agent = pane.program?.agent;
+  const session = agent ? readSession(terminal) : null;
+  const acct = agent ? accountFor(accounts(shared), pane.terminal) : null;
+  const tight = (acct?.windows ?? []).slice(0, 2).filter(w => Number.isFinite(w.left) && 100 - w.left >= QUOTA_AT);
+  const ctx = Number.isFinite(session?.ctx) ? session.ctx : null;
+  const pr = typeof session?.pr?.n === "number" ? session.pr : null;
+  return { session, acct, tight, ctx, pr };
 }
 
 export function meter(t, used, w) {

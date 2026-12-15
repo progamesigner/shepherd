@@ -1,4 +1,5 @@
 // Shepherd's active-space toolbar, compact tab picker, Project panel and agent chat controls.
+import { findNode } from "./ui.js";
 import * as host from "herdr";
 import * as fs from "fs/promises";
 import { panelItems } from "./panels.js";
@@ -6,8 +7,8 @@ import { screens, openScreen } from "./screens.js";
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle, HoverCard } from "gpui-base";
 import { spaces, panes, terminals, layoutOptions, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
-import { WARN_AT, QUOTA_AT, account, meter, contextCard, folder, label as labelOf, prPill } from "./card.js";
-import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, findNode, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
+import { WARN_AT, header, meter, contextCard, folder, prPill } from "./card.js";
+import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "./sidebar.js";
 
 
 // Same as the agents mod: drops a status glyph, keeps a leading bracket or quote.
@@ -39,15 +40,8 @@ function loneHeader(all, tab) {
   if (here.length !== 1) return null;
   const pane = here[0], address = pane.terminal;
   const term = terminals().find(t => t.address === address);
-  // Only an agent's own report counts: a shell left behind keeps its labels.
-  const session = pane.program?.agent ? labelOf(term, "shepherd.session") : null;
-  const ctx = Number.isFinite(session?.ctx) ? session.ctx : null;
-  // Codex and others report no context, only their account's limits through shepherd-quota.
-  const acct = pane.program?.agent ? account(address) : null;
-  const tight = (acct?.windows ?? []).slice(0, 2).filter(w => Number.isFinite(w.left) && 100 - w.left >= QUOTA_AT);
-  const pr = typeof session?.pr?.n === "number" ? session.pr : null;
   const name = pane.name || term?.labels?.["shepherd.pane-name"] || pane.program?.name || "Terminal";
-  return { ctx, session, acct, tight, pr, name, id: address?.split("/").pop() ?? "" };
+  return { ...header(pane, term), name, id: address?.split("/").pop() ?? "" };
 }
 
 // The focused pane's branch, with the sidebar's counts when its space sits on the same branch.

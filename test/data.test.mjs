@@ -50,13 +50,28 @@ test("journal resumes without duplicating states and limits retained events", ()
 });
 
 test("checkout keeps remote worktree identity and distinguishes missing repos from outages", async () => {
-  const results = ["# branch.head feature\n# branch.ab +3 -1\n? file", "/wt", "/repo/.git"];
+  const results = ["# branch.head feature\n# branch.ab +3 -1\n? file", "/wt\n/repo/.git"];
   const place = { cwd: "/wt", on: "mac" };
   const { info } = await checkout(async (cmd, args, opts) => {
     assert.deepEqual(opts, place);
     return { code: 0, stdout: results.shift() };
   }, place);
+  assert.equal(results.length, 0);
   assert.deepEqual(info, { branch: "feature", ahead: 3, behind: 1, dirty: 1, linked: true, name: "repo", repo: '["mac","/repo/.git"]' });
   for (const [stderr, retry] of [["not a git repository", false], ["offline", true]])
     assert.equal((await checkout(async () => ({ code: 1, stderr }), place)).retry, retry);
+});
+
+test("Git status shares branch counts and paths in one read without a shell", async () => {
+  const { status } = await import("../shared/git.js");
+  const files = [];
+  const { info, upstream } = await status(async (cmd, args, opts) => {
+    assert.equal(cmd, "git");
+    assert.ok(args.includes("--no-optional-locks"));
+    assert.equal(opts.cwd, "/a folder");
+    return { code: 0, stdout: "# branch.head topic\n# branch.upstream origin/topic\n# branch.ab +3 -2\n? a file\n? another\n" };
+  }, { cwd: "/a folder" }, line => files.push(line));
+  assert.deepEqual(info, { branch: "topic", ahead: 3, behind: 2, dirty: 2 });
+  assert.equal(upstream, "origin/topic");
+  assert.deepEqual(files, ["? a file", "? another"]);
 });
