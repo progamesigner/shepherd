@@ -4,7 +4,8 @@ set -eu
 usage() {
     cat <<'HELP'
 Usage: shepherd report                  Read status line JSON from stdin
-       shepherd statusline codex        Serve Codex's footer over stdio
+       shepherd statusline codex [--mode silent|compact|full|auto]
+                                        Serve Codex's footer (default: full)
        shepherd hook copilot EVENT      Report a Copilot hook event
        shepherd handoff ID TITLE        Record a delivery on another terminal
        shepherd open overview|swarm     Open Overview or toggle the Maestro sidebar

@@ -21,6 +21,7 @@ Setup:
 then choose "Shepherd" under /statusline → Choose a status line provider.
 """
 
+import argparse
 import json
 import os
 import subprocess
@@ -120,45 +121,55 @@ def length(window):
     return f"{round(minutes / 1440)}d" if minutes >= 1440 and minutes % 1440 == 0 else f"{round(minutes / 60)}h"
 
 
-def render(state):
+def render(state, mode="full"):
     thread = state.get("thread") or {}
     model = thread.get("model") or {}
-    cwd = (thread.get("workspace") or {}).get("cwd")
-    g = git(cwd) if cwd and os.path.isdir(cwd) else None
-    items = []
-
-    def text(value, color):
-        if items:
-            items.append({"type": "text", "props": {"color": "status-metadata"}, "children": ["·"]})
-        items.append({"type": "text", "props": {"color": color}, "children": [value]})
-
-    if cwd:
-        text(os.path.basename((g or {}).get("top") or cwd.rstrip("/")) or cwd, "status-path")
-    if g and g["branch"]:
-        text(g["branch"], "status-branch")
-    if g and g["changes"] is not None:
-        add, rm = g["changes"]
-        text(f"+{add} -{rm}" if add or rm else "No changes", "status-branch")
-    tier = model.get("service_tier_display_name") or ("Fast" if is_fast(model) else None)
-    if tier:
-        text(("⚡ " if is_fast(model) else "") + tier, "status-mode")
-    name = " ".join(filter(None, [model.get("display_name"), model.get("reasoning_level")]))
-    if name:
-        text(name, "status-model")
-    used = ((thread.get("usage") or {}).get("context") or {}).get("used_percentage")
-    text(f"Context {round(used) if isinstance(used, (int, float)) else 0}% used", "status-usage")
-    limits = ((state.get("account") or {}).get("rate_limits") or [])
-    codex = next((r for r in limits if r.get("limit_id") == "codex"), limits[0] if limits else None)
-    windows = [w for w in ((codex or {}).get("primary_limit"), (codex or {}).get("secondary_limit")) if w]
-    for window in sorted(windows, key=lambda w: w.get("window_minutes") or 0):
-        n, label = left(window), length(window)
-        if n is not None and label:
-            text(f"{label} {n}% left", "status-limit")
     report(thread)
+    if mode == "auto":
+        mode = "silent" if os.environ.get("HC_TERMINAL_ID") else "compact"
+    items = []
+    name = " ".join(filter(None, [model.get("display_name"), model.get("reasoning_level")]))
+    used = ((thread.get("usage") or {}).get("context") or {}).get("used_percentage")
+    if mode == "full":
+        cwd = (thread.get("workspace") or {}).get("cwd")
+        g = git(cwd) if cwd and os.path.isdir(cwd) else None
+
+        def text(value, color):
+            if items:
+                items.append({"type": "text", "props": {"color": "status-metadata"}, "children": ["·"]})
+            items.append({"type": "text", "props": {"color": color}, "children": [value]})
+
+        if cwd:
+            text(os.path.basename((g or {}).get("top") or cwd.rstrip("/")) or cwd, "status-path")
+        if g and g["branch"]:
+            text(g["branch"], "status-branch")
+        if g and g["changes"] is not None:
+            add, rm = g["changes"]
+            text(f"+{add} -{rm}" if add or rm else "No changes", "status-branch")
+        tier = model.get("service_tier_display_name") or ("Fast" if is_fast(model) else None)
+        if tier:
+            text(("⚡ " if is_fast(model) else "") + tier, "status-mode")
+        if name:
+            text(name, "status-model")
+        text(f"Context {round(used) if isinstance(used, (int, float)) else 0}% used", "status-usage")
+        limits = ((state.get("account") or {}).get("rate_limits") or [])
+        codex = next((r for r in limits if r.get("limit_id") == "codex"), limits[0] if limits else None)
+        windows = [w for w in ((codex or {}).get("primary_limit"), (codex or {}).get("secondary_limit")) if w]
+        for window in sorted(windows, key=lambda w: w.get("window_minutes") or 0):
+            n, label = left(window), length(window)
+            if n is not None and label:
+                text(f"{label} {n}% left", "status-limit")
+    elif mode == "compact":
+        parts = [name] if name else []
+        if isinstance(used, (int, float)):
+            parts.append(f"{round(used)}% ctx")
+        if parts:
+            items.append({"type": "text", "props": {"color": "status-metadata"},
+                          "children": [" · ".join(parts)]})
     return {"type": "row", "props": {"gap": 1, "rowGap": 0, "wrap": "wrap"}, "children": items}
 
 
-def respond(method, params):
+def respond(method, params, mode="full"):
     if method == "initialize":
         return {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}, "resources": {}},
                 "serverInfo": {"name": "shepherd-statusline", "version": "1.0"}}
@@ -179,11 +190,15 @@ def respond(method, params):
             raise ValueError("Unknown resource URI")
         state = (params.get("_meta") or {}).get("com.openai/codex-statusline-state") or {}
         return {"contents": [{"uri": URI, "mimeType": "application/json",
-                              "text": json.dumps(render(state), ensure_ascii=False)}]}
+                              "text": json.dumps(render(state, mode), ensure_ascii=False)}]}
     raise KeyError(method)
 
 
 def main():
+    parser = argparse.ArgumentParser(prog="shepherd statusline codex")
+    parser.add_argument("--mode", choices=("silent", "compact", "full", "auto"), default="full",
+                        help="footer display (default: full; auto: silent in hc, compact outside)")
+    mode = parser.parse_args().mode
     for line in sys.stdin.buffer:
         reply = {"jsonrpc": "2.0", "id": None}
         try:
@@ -194,7 +209,7 @@ def main():
                 continue
             else:
                 reply["id"] = request["id"]
-                reply["result"] = respond(request["method"], request.get("params") or {})
+                reply["result"] = respond(request["method"], request.get("params") or {}, mode)
         except json.JSONDecodeError:
             reply["error"] = {"code": -32700, "message": "Parse error"}
         except KeyError:

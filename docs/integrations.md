@@ -46,6 +46,8 @@ env_vars = ["HC_TERMINAL_ID", "HC_SCOPE", "HC_TERMINAL_SOCKET", "XDG_CACHE_HOME"
 
 The provider draws the footer and reports the model, reasoning effort, context and cache usage. To switch back, use `/statusline` and choose Codex's own provider.
 
+The default `full` mode keeps the project, Git, model, context and limit display. Add `"--mode", "auto"` to `args` to hide the footer inside herdr-core and show a compact model, effort and context display outside it. You can also select `silent` or `compact` explicitly. Both skip Git queries and keep session reporting and deduplication inside herdr-core. Reinstalling Shepherd preserves the mode in your Codex configuration.
+
 ### OpenCode
 
 For OpenCode 2.x, the installer copies the [session plugin](../opencode/plugins/shepherd-session) when `~/.config/opencode` exists. Start a new OpenCode TUI to load it. Each TUI checks its displayed session every two seconds so terminals sharing one server can report different conversations.
@@ -74,7 +76,7 @@ Background checks cover running providers. If a report is stale, the machine hol
 | Command | Where to run it | Effect |
 | --- | --- | --- |
 | `shepherd report` | Agent's status line | Reads one JSON object from stdin and updates terminal labels. Identical input skips writes for five minutes. |
-| `shepherd statusline codex` | Codex configuration | Serves the footer over standard input and output. |
+| `shepherd statusline codex [--mode silent\|compact\|full\|auto]` | Codex configuration | Serves the footer over standard input and output; defaults to `full`. |
 | `shepherd hook copilot EVENT` | Copilot hook | Processes the named event and its input. |
 | `shepherd handoff ID TITLE` | Sending terminal | Records a handoff on another terminal on the same core. Use a local ID such as `t7`. |
 | `shepherd open overview` | Viewing computer | Opens Raven's Rest if installed. Otherwise the command does nothing. |
