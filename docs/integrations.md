@@ -16,7 +16,17 @@ If the last command prints nothing, open a terminal in herdr-core before testing
 
 ### Claude Code and Antigravity
 
-In your existing status line script, pass a copy of the input to Shepherd. If your script already reads stdin into `input`, keep that read and add only the second line. Continue drawing your usual footer.
+For Shepherd's complete status line, set the agent's status line command to one of these:
+
+| Agent | Command | Inside herdr-core |
+| --- | --- | --- |
+| Claude Code | `shepherd statusline claude --mode auto` | Cache hit percentage, cold state and expiry time. |
+| Antigravity | `shepherd statusline antigravity --mode auto` | No footer text. |
+| Copilot CLI | `shepherd statusline copilot --mode auto` | No footer text. |
+
+These commands read one JSON object from stdin and default to `auto`. Outside herdr-core, all three show the project, branch, model and context. Inside it, every mode forwards the original input to the bundled reporter asynchronously. Use `silent` for no text, `compact` for project/model/context, or `full` to add effort and cost when supplied. Claude also accepts `cache`. The `silent` and `cache` modes skip Git. Each command's `--help` lists its modes. Claude Code still reserves a status line row when its command prints nothing.
+
+To keep your existing footer, pass a copy of its input to Shepherd. If your script already reads stdin into `input`, keep that read and add only the second line. Continue drawing your usual footer.
 
 ```sh
 input=$(cat)
@@ -77,6 +87,7 @@ Background checks cover running providers. If a report is stale, the machine hol
 | --- | --- | --- |
 | `shepherd report` | Agent's status line | Reads one JSON object from stdin and updates terminal labels. Identical input skips writes for five minutes. |
 | `shepherd statusline codex [--mode silent\|compact\|full\|auto]` | Codex configuration | Serves the footer over standard input and output; defaults to `full`. |
+| `shepherd statusline claude\|copilot\|antigravity [--mode auto\|silent\|compact\|full]` | Agent's status line command | Reads JSON, reports inside herdr-core and draws the selected footer; defaults to `auto`. Claude also accepts `cache`. |
 | `shepherd hook copilot EVENT` | Copilot hook | Processes the named event and its input. |
 | `shepherd handoff ID TITLE` | Sending terminal | Records a handoff on another terminal on the same core. Use a local ID such as `t7`. |
 | `shepherd open overview` | Viewing computer | Opens Raven's Rest if installed. Otherwise the command does nothing. |
