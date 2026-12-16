@@ -81,9 +81,13 @@ export function contextCard(t, name, id, session, acct, now) {
       })));
 }
 
-export function folder(cwd) {
+export function folder(cwd, h = home()) {
   if (!cwd) return "";
-  const h = home();
+  if (!h) return cwd;
+  if (/^[A-Za-z]:[\\/]/.test(h)) {
+    const path = cwd.replaceAll("\\", "/"), base = h.replaceAll("\\", "/");
+    return path === base ? "~" : path.startsWith(base + "/") ? "~" + path.slice(base.length) : cwd;
+  }
   return cwd === h ? "~" : cwd.startsWith(h + "/") ? "~" + cwd.slice(h.length) : cwd;
 }
 

@@ -34,3 +34,10 @@ test('CI decorates a PR and malformed or unsafe labels are ignored', () => {
   assert.equal(badgeFor(terminal({ 'shepherd.preview': 'javascript:alert(1)' })), null);
   assert.equal(badgeFor(terminal({ 'shepherd.issue': '{bad json}' })), null);
 });
+
+test('only suppress Git badges from the same location as the space header', () => {
+  const git = { dirty: 8, linked: true };
+  assert.equal(badgeFor(terminal({}), git, git), null);
+  assert.equal(badgeFor(terminal({}), git, { ...git }).text, 'Diff ±8');
+  assert.equal(badgeFor(terminal({ 'shepherd.badge': 'ready' }), git, git).text, 'ready');
+});

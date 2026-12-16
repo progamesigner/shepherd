@@ -36,7 +36,7 @@ Double-click the pane name to rename it or its terminal ID to copy the address. 
 
 ## Switch between terminal and chat
 
-Click **Chat** or press <kbd>Ctrl</kbd> + <kbd>`</kbd> with the [default shortcut](../keys.json). The choice stays with this tab on this computer. Other clients still see the same terminal panes.
+Click the agent icon beside the tab name or press <kbd>Ctrl</kbd> + <kbd>`</kbd> with the [default shortcut](../keys.json). The choice stays with this tab on this computer. Other clients still see the same terminal panes.
 
 Chat reads the agent's transcript on its machine. Type a message or answer a question from the agent. Sending an attachment to a remote agent copies the file to its machine first. Chat keeps the latest 600 messages and caches up to eight sessions, so save important drafts before cycling through many conversations.
 

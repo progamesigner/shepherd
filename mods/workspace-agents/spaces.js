@@ -262,7 +262,7 @@ export class SpaceState {
       const k = at.get(w.id)?.key;
       if (!this.shown.has(w.id) && !(k in this.git) && Date.now() - (this.born[w.id] ??= Date.now()) <= 1500) return;
       this.shown.add(w.id);
-      list.push({ w, i, g: this.git[k] ?? null });
+      list.push({ w, i, cwd: at.get(w.id)?.cwd, g: this.git[k] ?? null });
     });
     const mains = new Set(list.filter(r => r.g && !r.g.linked).map(r => r.g.repo));
     const nested = r => r.g?.linked && mains.has(r.g.repo);
@@ -311,22 +311,12 @@ export class SpaceState {
   }
 }
 
-// Only what's unusual: "herdr · spike ↑2 ↓1 ±3". The repo or branch goes when the
-// name already says it (a worktree is named after its branch), and master/main go.
-export function gitTail(t, g, tree, name) {
-  const raw = g.branch ?? "detached";
-  const same = (a) => a.toLowerCase() === name.toLowerCase();
-  const branch = same(raw) || raw === "master" || raw === "main" ? "" : raw;
-  const repo = tree || same(g.name) ? "" : g.name;
-  const at = [repo, branch].filter(Boolean).join(" · ");
+export function gitTail(t, g) {
   return h_flex()
-    .min_w(0)
+    .flex_none()
     .gap(5)
-    .justify_end()
     .items_center()
     .text_size(11.5)
-    .text_color(t.dim)
-    .when(Boolean(at), (el) => el.child(div().min_w(0).truncate().child(at)))
     .when(g.ahead > 0, (el) => el.child(div().flex_none().text_color(t.ansi2).child(`↑${g.ahead}`)))
     .when(g.behind > 0, (el) => el.child(div().flex_none().text_color(t.ansi1).child(`↓${g.behind}`)))
     .when(g.dirty > 0, (el) => el.child(div().flex_none().text_color(t.muted).child(`±${g.dirty}`)));

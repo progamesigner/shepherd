@@ -28,8 +28,8 @@ For the CLI, put `~/.local/bin` on your `PATH` and run `shepherd --help`. Report
 
 1. Select the **Shepherd** layout in Herdr App. Open a space with a terminal.
 2. Click a row in the sidebar to focus its pane. Choose **Priority** to bring agents waiting for you to the top.
-3. Open **Project** to inspect files and Git changes. Choose **Chat** to read the selected agent's conversation.
-4. If you installed [Raven's Rest](https://github.com/progamesigner/ravens-rest), click the raven at the bottom of the sidebar to see all machines.
+3. Open **Project** to inspect files and Git changes. Click the agent icon beside the tab name to switch between chat and terminal.
+4. If you installed [Raven's Rest](https://github.com/progamesigner/ravens-rest), click the raven at the left of the tab bar to see all machines.
 
 The workspace works before you configure reporting. To see model and context details, [connect your agent](docs/integrations.md). Click the quota in the sidebar to see the accounts Shepherd knows about.
 
@@ -40,7 +40,7 @@ The workspace works before you configure reporting. To see model and context det
 | **Open Overview** | `shepherd open overview` | Raven's Rest if installed, otherwise nothing happens |
 | **Toggle Maestro sidebar** | `shepherd open swarm` | Shows or hides Maestro on the right, or prompts you to install it |
 
-Click **Maestro** to the right of **Chat** to show the sidebar. Click it again to hide it. Choose **⤢** in the sidebar to open the full view in a tab.
+Click **Maestro** to the left of **Project** to show the sidebar. Click it again to hide it. Choose **⤢** in the sidebar to open the full view in a tab.
 
 Raven's Rest and Maestro are separate mods. Both leave Project or Preview in place. The CLI sends the action to a running Herdr App with Shepherd Tabs loaded.
 

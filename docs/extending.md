@@ -56,7 +56,7 @@ A screen opens over the current workspace. The external mod owns the dialog's co
 4. For CLI access, add the ID to the `open` case and help text in [bin/shepherd](../bin/shepherd).
 5. Reinstall the changed parts. Check that opening and closing the screen leaves the selected panel alone.
 
-Reload the sidebar without the mod and check that the button disappears. Commands for missing screens do nothing.
+Reload the tab bar without the mod and check that the button disappears. Commands for missing screens do nothing.
 
 ## Add a docked panel
 

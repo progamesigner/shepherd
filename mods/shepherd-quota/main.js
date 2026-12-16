@@ -10,9 +10,6 @@
 // out early. A card's bar marks how much of the window's time is left.
 
 import { findNode, icon, inTime } from "./ui.js";
-import * as host from "herdr";
-import * as fs from "fs/promises";
-import { screens, installed, openScreen } from "./screens.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, machines, spaces, run, theme, shared, setShared, openOverlay, closeOverlay, props, home, layout, updates } from "herdr";
@@ -97,15 +94,6 @@ export default class Quota extends View {
       return;
     }
     this.usage = new Usage(cx);
-    this.screens = [];
-    cx.spawn(async (cx) => {
-      for (const screen of screens) {
-        if (await installed(screen, host, fs.exists)) {
-          this.screens.push(screen);
-          cx.notify();
-        }
-      }
-    });
   }
 
   // The provider's program icon from a running agent, else its initial.
@@ -416,8 +404,6 @@ export default class Quota extends View {
         .child(line))
       .child(h_flex().h(28).flex_none().items_center().gap(2).when(narrow, (el) => el.justify_center())
         .child(this.machineButton(t, narrow))
-        .children(this.screens.map(s => this.footButton(t, s.id, s.title, s.icon, null,
-          () => openScreen(s.id, host, fs.exists)).when(narrow, (el) => el.w(22))))
         .child(settings));
   }
 }

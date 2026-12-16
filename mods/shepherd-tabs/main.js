@@ -3,7 +3,7 @@ import { findNode } from "./ui.js";
 import * as host from "herdr";
 import * as fs from "fs/promises";
 import { panelItems } from "./panels.js";
-import { installed, openScreen } from "./screens.js";
+import { screens, installed, openScreen } from "./screens.js";
 import { View, div, svg, image } from "gpui-kit";
 import { Button, h_flex, v_flex, ScrollHandle, HoverCard } from "gpui-base";
 import { spaces, panes, terminals, layoutOptions, checking, run, openOverlay, closeOverlay, props, theme, window, shared, setShared, layout, settings, nextCommand } from "herdr";
@@ -103,7 +103,11 @@ export default class Tabs extends View {
     if (checking()) return;
     const refresh = async cx => {
       const present = await maestroInstalled().catch(() => false);
-      if (present === this.maestroInstalled) return;
+      const available = [];
+      for (const screen of screens) {
+        if (await installed(screen, host, fs.exists).catch(() => false)) available.push(screen);
+      }
+      this.screens = available;
       this.maestroInstalled = present;
       cx.notify();
     };
@@ -302,6 +306,29 @@ export default class Tabs extends View {
       }));
   }
 
+  homes = new Map();
+
+  cwdLabel(cwd, machine, cx) {
+    if (!machine) return folder(cwd);
+    if (!this.homes.has(machine)) {
+      this.homes.set(machine, null);
+      cx.spawn(async cx => {
+        try {
+          const windows = /^[A-Za-z]:[\\/]/.test(cwd);
+          const result = await host.exec(windows ? "powershell" : "pwd",
+            windows ? ["-NoProfile", "-Command", "$HOME"] : [], { on: machine, timeout: 3000 });
+          if (result.code === 0 && result.stdout.trim()) {
+            this.homes.set(machine, result.stdout.trimEnd());
+            cx.notify();
+            return;
+          }
+        } catch {}
+        cx.timer.after(30000, cx => { this.homes.delete(machine); cx.notify(); });
+      });
+    }
+    return folder(cwd, this.homes.get(machine));
+  }
+
   render(cx) {
     const t = theme();
     if (this.menu) return this.renderMenu(t);
@@ -330,35 +357,50 @@ export default class Tabs extends View {
     const stop = (_e, cx) => cx.stop_propagation();
     const button = (id, icon, label, action, round = false, size = round ? 22 : 28) => div().id(id).size(size).flex_none().flex().items_center().justify_center()
       .rounded(round ? size / 2 : 6).when(round, el => el.bg(t.raised)).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
-      .accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
+      .cursor_pointer().accessibility_label(label).tooltip(label).on_mouse_down("left", stop).on_click(action).child(icon);
     this.syncPanel(space, panel, body, panels.map(p => p.id), cx);
-    const toggle = (id, label, icon, on, action, tip = label) =>
+    const toggle = (id, label, icon, on, action) =>
       h_flex().id(id).h(28).px(9).gap(6).flex_none().items_center().rounded(7)
-        .accessibility_label(label).tooltip(tip)
+        .cursor_pointer().accessibility_label(label).tooltip(label)
         .text_size(12.5).when(on, el => el.bg(t.selected)).text_color(on ? t.foreground : t.muted)
         .hover(s => s.bg(t.hover)).on_mouse_down("left", stop)
         .on_click(action).child(svg(icon).size(14)).when(!compact, el => el.child(label));
     const maestro = findNode(root, "maestro");
     const windowIcon = name => svg(`mods/tabs/win-${name}.svg`).size(windows ? 16 : 14);
-    const activeLead = allPanes.find(p => p.tab === tab?.id && p.program?.agent) ?? allPanes.find(p => p.tab === tab?.id);
+    const activeLead = chatTarget?.pane ?? allPanes.find(p => p.tab === tab?.id && p.program?.agent) ?? allPanes.find(p => p.tab === tab?.id);
     const activeProgram = activeLead?.program;
+    const showMode = chatTarget && (this.tabHovered || !activeProgram?.icon);
+    const programIcon = showMode
+      ? svg(chatTarget.chat ? "mods/workspace-chrome/terminal.svg" : "mods/shepherd-tabs/chat.svg").size(15)
+      : activeProgram?.icon
+        ? (activeProgram.tint ? svg(activeProgram.icon).text_color(t.muted) : image(activeProgram.icon)).size(14)
+        : null;
     const openPicker = () => openOverlay({ mod: "shepherd-tabs", kind: "popup", width: 280,
       height: Math.min(380, Math.max(50, shown.length * 32 + 10)), props: { ids: shown.map(item => item.id) } });
     // The tab's name only says where you are: the chevron on the right chooses tabs.
-    const picker = () => h_flex().id("active-tab-picker").h(30).max_w(compact ? 240 : 420).min_w(0).px(4).gap(8).items_center()
-      .text_color(t.foreground).tooltip(`${space?.name ?? "Space"} · ${tab ? label(tab, activeLead) : "No tab"}`)
+    const picker = () => h_flex().id("active-tab-picker").text_size(12).h(30).max_w(compact ? 240 : 420).min_w(0).px(4).gap(8).items_center()
+      .text_color(t.foreground)
+      .on_hover((on, cx) => {
+        this.tabHovered = on;
+        cx.notify();
+      })
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         if (tab) openOverlay({ mod: "shepherd-menu", kind: "popup", width: 220, height: 290,
           props: { tab: "tab", target: { id: tab.id, space: space.id } } });
       })
-      .when(Boolean(activeProgram?.icon), el => el.child(activeProgram.tint ? svg(activeProgram.icon).size(14).text_color(t.muted) : image(activeProgram.icon).size(14)))
-      .child(div().min_w(0).truncate().child(tab ? label(tab, activeLead) : "No tab"))
+      .when(Boolean(chatTarget), el => el.child(button("chat-toggle", programIcon,
+        chatTarget.chat ? "Back to terminal (Ctrl + `)" : "Open chat (Ctrl + `)", () => this.toggleChat())
+        .when(chatTarget.chat, icon => icon.bg(t.selected))))
+      .when(!chatTarget && Boolean(programIcon), el => el.child(programIcon))
+      .child(div().id("active-tab-name").min_w(0).truncate()
+        .tooltip(`${space?.name ?? "Space"} · ${tab ? label(tab, activeLead) : "No tab"}`)
+        .child(tab ? label(tab, activeLead) : "No tab"))
       .when(tab?.status === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
       .when(tab?.status === "blocked" || tab?.status === "done", el => el.child(div().size(6).rounded(3).flex_none().bg(t[tab.status])));
     const chooser = () => div().id("active-tab-chooser").size(28).flex_none().flex().items_center().justify_center().rounded(6)
       .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
-      .accessibility_label(`Choose tab in ${space?.name ?? "this space"}`).tooltip("Choose tab")
+      .cursor_pointer().accessibility_label(`Choose tab in ${space?.name ?? "this space"}`).tooltip("Choose tab")
       .on_mouse_down("left", stop).on_click(openPicker)
       .child(svg("mods/workspace-chrome/chevron-down.svg").size(14));
     const captionSize = windows ? 28 : 22;
@@ -371,27 +413,28 @@ export default class Tabs extends View {
       .when(Boolean(sidebar?.hidden), el => el.child(h_flex().h(30).flex_none().items_center()
         .child(Button.new("restore-sidebar").size(28).flex_none().flex().items_center().justify_center().rounded(6)
           .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground)).focus(s => s.bg(t.selected))
-          .accessibility_label("Show sidebar").tooltip("Show sidebar").on_mouse_down("left", stop)
+          .cursor_pointer().accessibility_label("Show sidebar").tooltip("Show sidebar").on_mouse_down("left", stop)
           .on_click(toggleSidebar).child(svg("mods/workspace-chrome/sidebar.svg").size(15)))))
-      .when(!compact, el => el.child(div().px(3).flex_none().text_size(11).text_color(t.muted).truncate().max_w(150).child(space?.name ?? "Space")))
+      .children((this.screens ?? []).map(s => button(s.id, svg(s.icon).size(15), s.title,
+        () => openScreen(s.id, host, fs.exists))))
+      .when(!compact, el => el.child(div().px(3).flex_none().text_size(12.5).font_semibold()
+        .text_color(t.foreground).truncate().max_w(150).child(space?.name ?? "Space")))
       .when(!compact, el => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(12).flex_none().text_color(t.dim)))
       .child(picker())
       .when(Boolean(lonePane?.branch), el => el.child(gitChip(t, lonePane, space)))
       .when(Boolean(lone?.pr), el => el.child(prPill(t, "tab-pr", lone.pr)))
       // The folder sits centred in the room the two ends leave.
       .child(h_flex().flex_1().min_w(0).justify_center().text_size(11.5).text_color(t.dim)
-        .when(Boolean(lonePane?.cwd) && !compact, el => el.child(div().min_w(0).truncate().child(folder(lonePane.cwd)))))
+        .when(Boolean(lonePane?.cwd) && !compact, el => el.child(div().id("tab-cwd").min_w(0).truncate()
+          .tooltip(lonePane.cwd).child(this.cwdLabel(lonePane.cwd, space?.machine, cx)))))
       .when(Boolean(lone && (lone.ctx !== null || lone.tight.length)), el => el.child(quota(t, lone)))
       .child(chooser())
+      .child(toggle("swarm", "Maestro", "mods/shepherd-tabs/swarm.svg", this.maestroInstalled && maestro && !maestro.hidden,
+        () => this.toggleMaestro()))
       .children(panels.map(p => {
         const on = panel && !panel.hidden && body?.active === p.id;
         return toggle("panel-" + p.id, p.title, p.icon, on, (_e, cx) => this.choosePanel(space, on ? null : p.id, cx));
       }))
-      .when(Boolean(chatTarget), el => el.child(toggle("chat-toggle", "Chat", "mods/shepherd-tabs/chat.svg",
-        chatTarget.chat, () => this.toggleChat(),
-        chatTarget.chat ? "Back to the terminal (⌘⇧C)" : "Read and answer this agent as a chat (⌘⇧C)")))
-      .child(toggle("swarm", "Maestro", "mods/shepherd-tabs/swarm.svg", this.maestroInstalled && maestro && !maestro.hidden,
-        () => this.toggleMaestro()))
       .when(w?.buttons, el => el.child(h_flex().ml(compact ? 0 : 8).gap(compact ? 3 : 6).flex_none()
         .child(button("minimize", windowIcon("min"), "Minimize", () => run("window.minimize"), !windows, compact ? 20 : captionSize))
         .child(button("maximize", windowIcon(w.maximized ? "restore" : "max"), w.maximized ? "Restore" : "Maximize", () => run("window.maximize"), !windows, compact ? 20 : captionSize))

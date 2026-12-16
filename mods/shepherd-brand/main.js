@@ -58,7 +58,7 @@ function formatShortcut(keys, mac) {
 
 export default class Brand extends View {
   button(t, id, tip, icon, action) {
-    return div().id(id).size(28).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+    return div().id(id).cursor_pointer().size(28).flex_none().flex().items_center().justify_center().rounded(6).text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).tooltip(tip).child(svg(icon).size(15));
   }
 

@@ -6,7 +6,9 @@ const store = new Map(), order = [];
 export { View } from "../../../test-support/host.mjs";
 export const InputState = {}, Input = {}, keys = () => [];
 let popup = {}, reads = 0;
-export const { div, h_flex, v_flex, svg, image } = elements();
+const labels = [];
+export const { div, h_flex, v_flex, svg, image } = elements(text => labels.push(text));
+export const HoverCard = { new: div };
 export const agents = () => [{ address: "t1", tab: "x", pane: "p", status: "working", program: { agent: true, name: "Codex" } }];
 export const terminals = () => [{ address: "t1", state: "live" }, { address: "t2", parent: "t1", state: "live", status: "blocked" }];
 export const panes = () => (reads++, [{ pane: "p", tab: "x", terminal: "t1", program: { agent: true } }, { pane: "q", tab: "x", terminal: "t3" }]);
@@ -34,6 +36,10 @@ test("the workspace sidebar renders its default, priority and grouped views", as
     assert.deepEqual(order.pop(), ["t1"]);
     assert.ok(clicks.has("tm-q"));
   }
+  labels.length = 0;
+  view.spaceHeader({}, { w: spaces()[0], cwd: "/srv/a", g: { name: "repo", branch: "topic", ahead: 1, dirty: 8 } }, []);
+  for (const label of ["Folder", "/srv/a", "Repository", "repo", "Branch", "topic", "Ahead", "Changed files"])
+    assert.ok(labels.includes(label), label);
   popup = { sortMenu: true };
   view.render(cx);
   clicks.get("sort-priority")();

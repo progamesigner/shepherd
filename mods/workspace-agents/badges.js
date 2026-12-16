@@ -21,7 +21,7 @@ function linked(kind, label, url, color, title = label) {
   return value ? { kind, text: value, url: safeURL(url), color, title } : null;
 }
 
-export function badgeFor(terminal, git = null) {
+export function badgeFor(terminal, git = null, spaceGit = null) {
   const labels = terminal?.labels ?? {};
   const raw = labels["shepherd.badge"];
   if (typeof raw === "string" && raw.trim()) {
@@ -64,6 +64,8 @@ export function badgeFor(terminal, git = null) {
 
   const preview = labels["shepherd.preview"];
   if (safeURL(preview)) return linked("preview", "Preview", preview, "accent");
+  // Each machine and directory pair has its own cached Git object.
+  if (git === spaceGit) return null;
   if (git?.dirty > 0) return linked("diff", `Diff ±${git.dirty}`, null, "accent", `${git.dirty} changed files`);
   if (git?.linked) return linked("worktree", "Worktree", null, "accent", "Git worktree");
   return null;

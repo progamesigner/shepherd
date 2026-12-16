@@ -22,7 +22,7 @@ import { label as jsonLabel } from "./data.js";
 import { descendants } from "./tree.js";
 import { journal } from "./journal.js";
 import { View, div, svg } from "gpui-kit";
-import { v_flex, h_flex } from "gpui-base";
+import { v_flex, h_flex, HoverCard } from "gpui-base";
 import { agents, terminals, panes, focused, spaces, run, hc, exec, notify, theme, setShared, setAgentOrder, openOverlay, closeOverlay, props, window, layout, layoutOptions, home } from "herdr";
 import { SpaceState, assignColors, gitTail, chevron } from "./spaces.js";
 import { SORTS, sortOf, toggleSidebar } from "./sidebar.js";
@@ -644,7 +644,7 @@ export default class Agents extends View {
       .on_mouse_down("right", this.rowMenu(ctx, tab, pane, terminal));
   }
 
-  terminalRow(t, p, ctx, at = "", grouped = false) {
+  terminalRow(t, p, ctx, at = "", grouped = false, spaceGit) {
     const key = `${at}pane-${p.pane}`;
     const terminal = ctx.terminalByAddress.get(p.terminal);
     const tabName = tabLabel(ctx.tabByID.get(p.tab), p.program);
@@ -653,7 +653,7 @@ export default class Agents extends View {
     const running = p.program && !p.program.shell && p.program.name ? p.program.name : "";
     const second = [running !== paneName && running, folder(p.cwd)].filter(Boolean).join(" · ") || clean(p.title);
     const isPinned = Boolean(terminal?.labels?.["herdr.pinned"]);
-    const badge = badgeFor(terminal, ctx.gitFor(p));
+    const badge = badgeFor(terminal, ctx.gitFor(p), spaceGit);
     const hovered = this.hovered === key;
     const pic = icon(p.program, 16, t.dim) ?? div().size(16).flex_none().flex().items_center().justify_center()
       .rounded(4).border(1.5).border_color(t.input).text_size(7.5).font_bold().text_color(t.dim).child(">_");
@@ -733,13 +733,30 @@ export default class Agents extends View {
   // A space: avatar (a branch for a worktree under its checkout), name, git, then
   // + (switch there and open the shipped New menu) and the fold chevron. Folded, how many rows it hides.
   // Click to switch, right-click for its menu, drag to reorder.
-  spaceHeader(t, { w, i, g, tree }, members) {
+  spaceHeader(t, { w, i, g, tree, cwd }, members) {
     const id = `sp-${w.id}`;
     const open = !this.folded.has(id);
     const top = members.reduce((m, it) => ((RANK[it.status] ?? 0) > (RANK[m] ?? 0) ? it.status : m), null);
     const button = (bid, tip, child, action) => this.headerButton(t, bid, tip, child, action);
-    return h_flex()
+    const row = (label, value) => h_flex().gap(10).text_size(12)
+      .child(div().w(92).flex_none().text_color(t.muted).child(label))
+      .child(div().flex_1().min_w(0).child(String(value)));
+    const details = v_flex().w(340).p(12).gap(7).rounded(10).bg(t.popover)
+      .border_1().border_color(t.border).shadow_md().text_color(t.foreground)
+      .child(div().text_size(13).font_semibold().child(w.name))
+      .when(Boolean(w.machine), el => el.child(row("Machine", w.machine)))
+      .when(Boolean(cwd), el => el.child(row("Folder", cwd)))
+      .when(Boolean(g), el => el
+        .child(div().h(1).bg(t.border))
+        .child(row("Repository", g.name))
+        .child(row("Branch", g.branch ?? "Detached HEAD"))
+        .when(Boolean(g.linked), el => el.child(row("Checkout", "Linked worktree")))
+        .when(g.ahead > 0, el => el.child(row("Ahead", g.ahead)))
+        .when(g.behind > 0, el => el.child(row("Behind", g.behind)))
+        .child(row("Changed files", g.dirty)));
+    const header = h_flex()
       .relative()
+      .w_full()
       .id(id)
       .mt(4)
       .h(28)
@@ -788,7 +805,7 @@ export default class Agents extends View {
             .child(div().size(8).rounded_full().bg(this.avatarFill(t, w.id))))
       .child(div().flex_none().max_w(120).truncate().font_medium().text_color(w.active ? t.foreground : t.muted).child(w.name))
       .child(div().flex_1())
-      .when(Boolean(g), (el) => el.child(gitTail(t, g, tree, w.name)))
+      .when(Boolean(g?.ahead || g?.behind || g?.dirty), (el) => el.child(gitTail(t, g)))
       .when(!open && members.length > 0, (el) => el.child(div().flex_none().text_size(11).text_color(t[top] ?? t.dim).child(String(members.length))))
       .child(button(`sp-new-${w.id}`, "New terminal or agent here", svg("mods/workspace-chrome/plus.svg").size(13), () => {
         // The shipped New menu works on the active space: switch there first, then open
@@ -800,6 +817,7 @@ export default class Agents extends View {
         open ? this.folded.add(id) : this.folded.delete(id);
         cx.notify();
       }));
+    return HoverCard.new(`details-${id}`).anchor("top_left").open_delay(350).trigger(header).content(details);
   }
 
   // A machine's header, once one isn't this computer: + for a space there, the fold
@@ -924,9 +942,9 @@ export default class Agents extends View {
     setAgentOrder([...list, ...snoozed].map((a) => a.address));
 
     // `at` keys a row by where it's drawn: a pinned one shows twice, in Pinned and in its space.
-    const withKids = (a, i, at = "", grouped = false) => {
+    const withKids = (a, i, at = "", grouped = false, spaceGit) => {
       const subs = collapsed ? [] : children(a.address);
-      const r = row(a, i, subs, at, grouped);
+      const r = row(a, i, subs, at, grouped, spaceGit);
       const forced = subs.some((s) => kidStatus(s.t, this.listed) === "blocked");
       if (helpersFolded(a.address) && !forced) return [r];
       return [r, ...subs.map((s) => this.subRow(t, s, shown, byPriority))];
@@ -959,7 +977,7 @@ export default class Agents extends View {
         .when(!open, (el) => el.child(String(subs.length)));
     };
 
-    const row = (a, i, subs = [], at = "", grouped = false) => {
+    const row = (a, i, subs = [], at = "", grouped = false, spaceGit) => {
       const hk = at + a.address;
       const pic = icon(a.program, 16, t.foreground);
       if (collapsed) {
@@ -991,7 +1009,7 @@ export default class Agents extends View {
       const named = Boolean(tab?.name) && !grouped;
       const lead = named || !title ? firstLine : title;
       const other = lead === firstLine ? title : firstLine;
-      const badge = badgeFor(terminal, ctx.gitFor(pane));
+      const badge = badgeFor(terminal, ctx.gitFor(pane), spaceGit);
       const hovered = this.hovered === hk;
       const forced = subs.some((s) => kidStatus(s.t, this.listed) === "blocked");
       return this.paneRow(t, ctx, {
@@ -1036,7 +1054,7 @@ export default class Agents extends View {
     const termPanes = allPanes.filter((p) => p.terminal && !agentPane.has(p.pane) && tabByID.has(p.tab));
     const item = (a) => ({ a, status: a.status });
     const draw = (it, i) => (it.head ? [this.tabHead(t, it.head, ctx, it.count)]
-      : it.a ? withKids(it.a, i, it.at, it.grouped) : [this.terminalRow(t, it.p, ctx, it.at, it.grouped)]);
+      : it.a ? withKids(it.a, i, it.at, it.grouped, it.spaceGit) : [this.terminalRow(t, it.p, ctx, it.at, it.grouped, it.spaceGit)]);
     const pinnedItems = [...pinned.map((a) => ({ ...item(a), at: "pin:" })), ...termPanes.filter(isPinnedPane).map((p) => ({ p, at: "pin:" }))];
     const groups = pinnedItems.length ? [{ id: "pinned", label: "Pinned", status: null, members: pinnedItems }] : [];
     const spaceRows = [];
@@ -1056,18 +1074,18 @@ export default class Agents extends View {
       const placed = new Set();
       const ordered = this.sp.ordered(allSpaces, allPanes);
       // A tab with several panes gets a head row, its panes indented under it.
-      const membersOf = (w) => (w.tabs ?? []).flatMap((tab) => {
+      const membersOf = (w, spaceGit) => (w.tabs ?? []).flatMap((tab) => {
         const rows = (byTab.get(tab.id) ?? []).flatMap((p) => {
           const a = byPane.get(p.pane);
-          if (a) { placed.add(a.address); return [item(a)]; }
-          return p.terminal && !agentPane.has(p.pane) ? [{ p }] : [];
+          if (a) { placed.add(a.address); return [{ ...item(a), spaceGit }]; }
+          return p.terminal && !agentPane.has(p.pane) ? [{ p, spaceGit }] : [];
         });
         if (!multi.has(tab.id) || rows.length === 0) return rows;
         return [{ head: tab, count: paneCount.get(tab.id) }, ...rows.map((it) => ({ ...it, grouped: true }))];
       });
       // A space: its header, then rows indented behind a rail in the space's avatar color.
       const drawSpace = (r) => {
-        const members = membersOf(r.w);
+        const members = membersOf(r.w, r.g);
         const open = !this.folded.has(`sp-${r.w.id}`) && members.length > 0;
         return [
           this.spaceHeader(t, r, members.filter((it) => !it.head)),
