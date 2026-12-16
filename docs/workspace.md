@@ -4,7 +4,7 @@
 
 ## Find a terminal
 
-Choose **Grouped by space** to see machines, spaces and their tabs. A space header shows the branch, commits ahead and behind, and uncommitted changes. Click **+** to add a tab or fold the space to see a count of hidden rows.
+Choose **Grouped by space** to see machines, spaces and their tabs. Each space shows commits ahead and behind and uncommitted changes. Hover over the icon beside the space name to see the folder, repository and branch. Click **+** to add a tab or fold the space to see a count of hidden rows.
 
 Choose **Priority** to sort agents by urgency. Plain terminals appear below them. In either view, click a row to focus its pane. Use the chevron in the toolbar to switch tabs in the current space or drag them into a new order.
 

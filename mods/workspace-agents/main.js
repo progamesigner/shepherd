@@ -754,7 +754,7 @@ export default class Agents extends View {
         .when(g.ahead > 0, el => el.child(row("Ahead", g.ahead)))
         .when(g.behind > 0, el => el.child(row("Behind", g.behind)))
         .child(row("Changed files", g.dirty)));
-    const header = h_flex()
+    return h_flex()
       .relative()
       .w_full()
       .id(id)
@@ -796,13 +796,13 @@ export default class Agents extends View {
       })
       // A popup is as tall as its items; height is only the most.
       .on_mouse_down("right", () => openMenu("space", { id: w.id }, 260))
-      .child(tree
+      .child(HoverCard.new(`details-${id}`).anchor("top_left").open_delay(350).trigger(tree
         ? h_flex().w(18).flex_none().justify_center().child(svg("mods/workspace-chrome/branch.svg").size(13).text_color(t.dim))
         : layoutOptions().space_marks === "letter"
           ? h_flex().size(18).flex_none().rounded(5).bg(this.avatarFill(t, w.id)).items_center().justify_center()
             .text_size(10.5).font_bold().text_color("#ffffff").child([...w.name][0]?.toUpperCase() ?? "?")
           : h_flex().w(18).flex_none().items_center().justify_center()
-            .child(div().size(8).rounded_full().bg(this.avatarFill(t, w.id))))
+            .child(div().size(8).rounded_full().bg(this.avatarFill(t, w.id)))).content(details))
       .child(div().flex_none().max_w(120).truncate().font_medium().text_color(w.active ? t.foreground : t.muted).child(w.name))
       .child(div().flex_1())
       .when(Boolean(g?.ahead || g?.behind || g?.dirty), (el) => el.child(gitTail(t, g)))
@@ -817,7 +817,6 @@ export default class Agents extends View {
         open ? this.folded.add(id) : this.folded.delete(id);
         cx.notify();
       }));
-    return HoverCard.new(`details-${id}`).anchor("top_left").open_delay(350).trigger(header).content(details);
   }
 
   // A machine's header, once one isn't this computer: + for a space there, the fold
