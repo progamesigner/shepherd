@@ -68,18 +68,22 @@ The toolbar's monitor button opens **Preview**, a panel of screenshots. Each spa
 
 **Web** uses a fresh browser profile for each capture. Enter an HTTP or HTTPS URL, select **Local** or a connected machine, then press **Enter** or **Refresh**. A remote localhost URL goes through a temporary SSH tunnel to that port. Links to other local ports can fail.
 
-**Android** and **iOS** use a Mac. Choose **Start** to boot Pixel_36 or an iPhone simulator. Choose **Refresh** for an already running device. **Live** captures every three seconds and skips a tick if the previous capture is still running. Closing Preview leaves the device running. While the panel is open, `herdr-app do shepherd-live.ios` and `herdr-app do shepherd-live.android` capture the selected Mac's running device.
+**Android** and **iOS** run locally or on a configured remote host over SSH. Choose **Start** to boot the configured Android AVD (or first available AVD) or an iPhone simulator. Choose **Refresh** for an already running device. **Live** captures every three seconds and skips a tick if the previous capture is still running. Closing Preview leaves the device running. While the panel is open, `herdr-app do shepherd-live.ios` and `herdr-app do shepherd-live.android` capture the selected host's running device.
 
 ### Capture requirements
 
 - Put Node.js on Herdr's `PATH`. For web pages, install Chrome or Edge, or point `SHEPHERD_BROWSER` to another Chromium executable.
-- For simulators, the selectable Mac names are `otter` and `raccoon`. For remote captures, set up OpenSSH with known hosts and authentication that works without a prompt. If a machine name differs from its SSH destination, map it in `~/.config/herdr-app/preview-hosts.json`. Unlisted names pass through unchanged.
-- On the Mac, install Xcode for iOS or the Android SDK under Homebrew or `~/Library/Android/sdk` for Android.
+- For simulators, configure SSH hosts, simulator targets, and an optional `androidAvd` in `~/.config/herdr-app/preview-hosts.json` (or set `SHEPHERD_ANDROID_AVD`). If `simulators` is omitted, connected Herdr machines and `local` are offered. For remote captures, set up OpenSSH with non-interactive authentication.
+- Install Xcode for iOS or the Android SDK for Android on the simulator host.
 
 ```json
 {
-  "otter": "dev@my-mac",
-  "pod": "ubuntu@dev-pod"
+  "hosts": {
+    "mac": "dev@my-mac",
+    "pod": "ubuntu@dev-pod"
+  },
+  "simulators": ["mac"],
+  "androidAvd": "Pixel_36"
 }
 ```
 

@@ -1,10 +1,10 @@
 # Shepherd
 
-Shepherd is a workspace for coding agents in Herdr App. See which agents need a reply, check how much quota remains and open the right terminal across connected machines.
+Shepherd is a workspace layout and agent telemetry layer for Herdr App. It shows which coding agents need attention, tracks account quotas across machines, and keeps project files, chat views, and live previews beside your terminals.
 
 ## Install
 
-If you use Herdr App and run agents on the same computer, install both the layout and the command-line tools there.
+Requirements: Node.js 22+ (24 recommended) and `hc` on agent machines. No `jq`, `curl`, `python3`, or `sqlite3` is required.
 
 ```sh
 git clone https://github.com/progamesigner/shepherd.git
@@ -12,55 +12,35 @@ cd shepherd
 sh install.sh
 ```
 
-If you work across machines, choose what each machine needs. Run the installer from the repository root.
-
-| Where | Command | What you get |
+| Machine role | Command | Installed components |
 | --- | --- | --- |
-| Computer running Herdr App | `sh install.sh --app-only` | Layout, mods and shortcuts |
-| Machine running agents in herdr-core | `sh install.sh --cli-only` | CLI, reporting helpers and integrations for existing Copilot and OpenCode installations |
-| Computer that also needs `shepherd open` | `sh install.sh` | Both parts |
+| Viewing computer (Herdr App) | `sh install.sh --app-only` | `layouts/Shepherd.json`, 5 self-contained `shepherd-*` mods, merged `keys.json` |
+| Agent machine (`herdr-core`) | `sh install.sh --cli-only` | `~/.local/bin/shepherd` CLI and drop-in hooks/plugins for existing Copilot and OpenCode setups |
+| Both roles | `sh install.sh` | Both parts |
 
-The installer backs up files it replaces with a `.bak` suffix. It leaves other mods in place. With `jq` installed, it merges [shortcuts](keys.json) into Herdr's settings. Without it, the toolbar still works.
+Existing files replaced during installation are backed up with a `.bak` suffix. Third-party mods are left untouched. Put `~/.local/bin` on your `PATH` and verify with `shepherd --help`.
 
-For the CLI, put `~/.local/bin` on your `PATH` and run `shepherd --help`. Reporting also needs Bash, `hc` and `jq` on the agent machine.
+## Quick start
 
-## Try it
-
-1. Select the **Shepherd** layout in Herdr App. Open a space with a terminal.
-2. Click a row in the sidebar to focus its pane. Choose **Priority** to bring agents waiting for you to the top.
-3. Open **Project** to inspect files and Git changes. Click the agent icon beside the tab name to switch between chat and terminal.
-4. If you installed [Raven's Rest](https://github.com/progamesigner/ravens-rest), click the raven at the left of the tab bar to see all machines.
-
-The workspace works before you configure reporting. To see model and context details, [connect your agent](docs/integrations.md). Click the quota in the sidebar to see the accounts Shepherd knows about.
+1. Select the **Shepherd** layout in Herdr App and open a space.
+2. Use the sidebar to switch spaces or panes, or switch sort order to **Priority** to surface blocked and finished agents first.
+3. Toggle **Project** or **Preview** from the top toolbar, and click the agent icon beside the active tab name (or press `Ctrl + `` `) to switch between terminal and chat.
+4. Connect your coding agents (Claude Code, Antigravity, Copilot CLI, Codex, OpenCode) using [docs/integrations.md](docs/integrations.md) to populate model, context, and quota details.
 
 ## Overview and Maestro
 
-| Action in the command palette | CLI on the viewing computer | What happens |
+| Command palette | CLI | Action |
 | --- | --- | --- |
-| **Open Overview** | `shepherd open overview` | Raven's Rest if installed, otherwise nothing happens |
-| **Toggle Maestro sidebar** | `shepherd open swarm` | Shows or hides Maestro on the right, or prompts you to install it |
+| **Open Overview** | `shepherd open overview` | Opens Raven's Rest when installed |
+| **Toggle Maestro sidebar** | `shepherd open swarm` | Toggles the Maestro right sidebar when installed |
 
-Click **Maestro** to the left of **Project** to show the sidebar. Click it again to hide it. Choose **⤢** in the sidebar to open the full view in a tab.
+## Documentation
 
-Raven's Rest and Maestro are separate mods. Both leave Project or Preview in place. The CLI sends the action to a running Herdr App with Shepherd Tabs loaded.
-
-## Find a guide
-
-| I want to… | Read |
+| Topic | Guide |
 | --- | --- |
-| Organize tabs, preview a file or capture a simulator | [Workspace guide](docs/workspace.md) |
-| Set up status lines, hooks or quota refresh | [Agent setup and CLI](docs/integrations.md) |
-| Trace a command or find the code behind a view | [Architecture](docs/architecture.md) and [mod IDs](docs/architecture.md#match-a-view-to-its-mod) |
-| Build a panel, a screen or an independent mod | [Extending Shepherd](docs/extending.md) |
-| Check a label, field or unit | [Data reference](docs/data.md) |
-| Run tests or compare performance | [Tests and benchmarks](docs/benchmarks.md) |
-
-## Labels
-
-Agents and scripts can name a pane or set a badge with `hc label`. For example, run this inside the terminal you want to name.
-
-```sh
-hc label "$HC_TERMINAL_ID" 'shepherd.pane-name=api'
-```
-
-Set the value to an empty string to clear it. See the [label reference](docs/data.md#terminal-labels) for the other names.
+| Architecture, layering, and repository layout | [docs/architecture.md](docs/architecture.md) |
+| Agent harnesses, status lines, hooks, and CLI reference | [docs/integrations.md](docs/integrations.md) |
+| Terminal labels, wire schemas, and app feeds | [docs/data.md](docs/data.md) |
+| Extending Shepherd with panels, screens, or standalone mods | [docs/extending.md](docs/extending.md) |
+| Daily workspace workflows and live preview configuration | [docs/workspace.md](docs/workspace.md) |
+| Tests and performance benchmarks | [docs/benchmarks.md](docs/benchmarks.md) |

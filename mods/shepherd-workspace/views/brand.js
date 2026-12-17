@@ -1,0 +1,94 @@
+// Sidebar top bar: command palette button, picker, sort menu, and sidebar toggle.
+
+import { findNode } from "../../../core/ui.js";
+import { View, div, image, svg } from "gpui-kit";
+import { h_flex } from "gpui-base";
+import { theme, run, openOverlay, window, keys, layout } from "herdr";
+import { sortOf, SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, sidebarMode, rememberWidth, toggleSidebar } from "../state/sidebar.js";
+
+function formatShortcut(shortcutKeys, mac) {
+  const labels = mac
+    ? { control: "⌃", alt: "⌥", shift: "⇧", platform: "⌘", function: "Fn" }
+    : { control: "Ctrl", alt: "Alt", shift: "⇧", platform: "Super", function: "Fn" };
+  const modifier = new Map([
+    ["ctrl", "control"], ["alt", "alt"], ["shift", "shift"], ["fn", "function"],
+    ["cmd", "platform"], ["super", "platform"], ["win", "platform"],
+    ["secondary", mac ? "platform" : "control"],
+  ]);
+  const keyLabels = new Map([...Object.entries(labels), ["escape", "Esc"], ["pageup", "Page Up"], ["pagedown", "Page Down"]]);
+  const lowerAscii = text => text.replace(/[A-Z]/g, letter => letter.toLowerCase());
+
+  return (shortcutKeys ?? "").split(/\p{White_Space}+/u).filter(Boolean).map(stroke => {
+    const parts = stroke.split("-");
+    const held = new Set();
+    let key;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const lower = lowerAscii(part);
+      const mod = modifier.get(lower);
+      if (mod) held.add(mod);
+      else if (i === parts.length - 1) {
+        if (/^[A-Z]$/.test(part)) held.add("shift");
+        key = lower;
+      } else if (parts[i + 1] === "" && stroke.endsWith("-")) {
+        key = "-";
+        break;
+      } else if (parts[i + 1].length > 1 && parts[i + 1].startsWith(">")) {
+        key = part;
+        i++;
+      } else {
+        return stroke;
+      }
+    }
+    if (key === undefined) {
+      key = ["shift", "control", "alt", "platform", "function"].find(mod => held.has(mod));
+      if (key === undefined) return stroke;
+      held.delete(key);
+    }
+    const first = [...key][0] ?? "";
+    const label = keyLabels.get(key) ?? first.toUpperCase() + key.slice(first.length);
+    return [...Object.keys(labels).filter(mod => held.has(mod)).map(mod => labels[mod]), label].join(mac ? "" : " ");
+  }).join(", ");
+}
+
+export default class Brand extends View {
+  button(t, id, tip, iconPath, action) {
+    return div().id(id).cursor_pointer().size(28).flex_none().flex().items_center().justify_center().rounded(6)
+      .text_color(t.muted).hover(s => s.bg(t.hover).text_color(t.foreground))
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(action).tooltip(tip).child(svg(iconPath).size(15));
+  }
+
+  palette(t, mac, room) {
+    const hint = formatShortcut(keys().find(k => k.section === "global" && k.action === "app.palette")?.keys, mac);
+    return h_flex().id("palette").h(28).flex_1().min_w(0).items_center().px(8).gap(8).rounded(7)
+      .bg(t.hover).text_color(t.dim).hover(s => s.bg(t.selected).text_color(t.foreground)).cursor_pointer()
+      .tooltip("Search or run a command")
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("app.palette"))
+      .child(image("frame/welcome/herdr.png").size(16).rounded(4).flex_none())
+      .child(div().flex_1().min_w(0).truncate().text_size(12.5).child("Herdr"))
+      .when(Boolean(hint) && room >= 190, el => el.child(div().flex_none().text_size(11).child(hint)));
+  }
+
+  render() {
+    const t = theme();
+    const sort = sortOf();
+    const win = window();
+    const mac = win?.platform === "macos";
+    const root = layout();
+    const sidebar = findNode(root, SIDEBAR.id);
+    const width = sidebar?.size?.px ?? DEFAULT_SIDEBAR_WIDTH;
+    rememberWidth(root, sidebar);
+    const lights = mac && !win?.fullscreen && win?.titlebar === "none";
+    const toggle = this.button(t, "sidebar-toggle",
+      !expanded(width) ? "Expand sidebar" : sidebarMode() === "hide" ? "Hide sidebar" : "Fold sidebar",
+      "mods/workspace-chrome/sidebar.svg", toggleSidebar);
+    if (!expanded(width)) return h_flex().size_full().bg(t.chrome).justify_center().pt(11).items_center().when(!lights, el => el.child(toggle));
+    const left = lights ? 76 : 10;
+    return h_flex().size_full().bg(t.chrome).pt(11).pl(left).pr(8).gap(2).items_center()
+      .child(this.palette(t, mac, width - left - 8 - 3 * 30))
+      .child(this.button(t, "search", "Jump to a tab, space or agent", "mods/workspace-chrome/search.svg", () => run("mod.open", { name: "picker" })))
+      .child(this.button(t, "sort", `Sort: ${sort.label}`, `mods/workspace-chrome/${sort.icon}.svg`,
+        () => openOverlay({ mod: "shepherd-workspace", kind: "popup", width: 200, height: 140, props: { view: "agents", sortMenu: true } })))
+      .child(toggle);
+  }
+}

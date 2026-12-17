@@ -12,7 +12,7 @@ import { v_flex, h_flex, Editor, EditorState, Popover, TextView } from "gpui-bas
 import { readTextFile, watchFolder, exec, run, theme, settings, props, window, closeOverlay, setShared, shared, appHome, checking } from "herdr";
 import * as fs from "fs/promises";
 import { kind, ext, LANG, CONVERT, parseTable, parseJSON, jsonRows, jsonPaths, bytes } from "./parse.js";
-import { base, dirOf, tilde, systemOpen, fail, bytesOf, cached, download, openHere } from "./copy.js";
+import { base, dirOf, tilde, systemOpen, fail, bytesOf, cached, download, openHere } from "../../core/copy.js";
 
 const MAX_TEXT = 2 * 1024 * 1024;
 const MAX_IMAGE = 20 * 1024 * 1024;

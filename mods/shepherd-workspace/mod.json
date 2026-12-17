@@ -1,0 +1,16 @@
+{
+  "place": "none",
+  "title": "Shepherd Workspace",
+  "palette": [
+    {
+      "title": "Open Overview",
+      "command": "shepherd-workspace.overview",
+      "words": "ravens rest agents"
+    },
+    {
+      "title": "Toggle Maestro sidebar",
+      "command": "shepherd-workspace.swarm",
+      "words": "maestro swarm sidebar"
+    }
+  ]
+}

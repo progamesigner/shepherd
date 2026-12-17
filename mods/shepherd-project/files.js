@@ -11,7 +11,7 @@ import { v_flex, h_flex, InputState, Input, Popup } from "gpui-base";
 import { spaces, panes, exec, watchFolder, theme, settings, window, run, openOverlay, closeOverlay, shared } from "herdr";
 import { paneLocation, goneFolders } from "./where.js";
 import { parseStatus, parseNumstat, markOf, ignoredOf, folderStats, virtualTree, search } from "./git.js";
-import { download, openHere } from "./copy.js";
+import { download, openHere } from "../../core/copy.js";
 
 const location = paneLocation;
 const key = () => JSON.stringify(location());

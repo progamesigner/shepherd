@@ -1,0 +1,253 @@
+// Context menus and inline badge editor for panes, tabs, spaces, and global actions.
+
+import { repository } from "../../../core/git.js";
+import { LABELS } from "../../../core/protocol.js";
+import { View, div, svg } from "gpui-kit";
+import { v_flex, h_flex, InputState, Input } from "gpui-base";
+import { run, props, closeOverlay, openOverlay, theme, keys, terminals, spaces, panes, agents, exec, hc, notify } from "herdr";
+
+function place(s) {
+  const tabs = new Set((s.tabs ?? []).map(c => c.id));
+  return panes().find(p => tabs.has(p.tab) && p.cwd)?.cwd || s.folder;
+}
+
+function terminalItems(addresses, all, visible) {
+  if (!addresses.length) return [];
+  const byAddress = new Map(all.map(t => [t.address, t]));
+  const byAgent = new Map(agents().map(a => [a.address, a]));
+  const tabs = new Map(spaces().flatMap(s => s.tabs ?? []).map(t => [t.id, t]));
+  const byTerminal = new Map();
+  for (const pane of visible) if (!byTerminal.has(pane.terminal)) byTerminal.set(pane.terminal, pane);
+  const folders = new Set(), lines = [], list = [];
+  for (const address of addresses) {
+    const term = byAddress.get(address), agent = byAgent.get(address), pane = byTerminal.get(address);
+    const tab = tabs.get(pane?.tab ?? agent?.tab);
+    const name = term?.labels?.[LABELS.paneName] || tab?.name || pane?.name ||
+      agent?.program?.name || pane?.program?.name || term?.program?.name || "Terminal";
+    const folder = pane?.cwd ?? term?.foreground?.cwd ?? term?.cwd;
+    if (folder) folders.add(folder);
+    lines.push([name, address, folder].filter(Boolean).join(" — "));
+    if (addresses.length === 1) {
+      const current = term?.labels?.[LABELS.badge] ?? "";
+      list.push([current ? "Edit badge…" : "Set badge…", "badge", { address, current }]);
+    }
+  }
+  if (folders.size) list.push([folders.size === 1 ? "Copy folder" : "Copy folders", "copy", { text: [...folders].join("\n") }]);
+  list.push([addresses.length === 1 ? "Copy address" : "Copy addresses", "copy", { text: addresses.join("\n") }]);
+  list.push(["Copy for agent", "copy", { text: lines.join("\n") }]);
+  return list;
+}
+
+function items(p, git) {
+  p = p ?? {};
+  const tg = p.target ?? {};
+  switch (p.tab) {
+    case "pane": {
+      const all = terminals();
+      const term = all.find(t => t.address === tg.terminal);
+      const parent = term?.parent && all.find(t => t.address === term.parent);
+      const toProgram = term?.labels?.[LABELS.herdrRightClick] === "program";
+      const visible = panes();
+      const pane = visible.find(x => x.pane === tg.pane);
+      const inTab = Boolean(pane);
+      const tabId = tg.tab ?? pane?.tab;
+      return [
+        ...(inTab ? [
+          ["Rename", "pane.rename", { pane: tg.pane }],
+          ["Split right", "pane.split", { direction: "right", pane: tg.pane }],
+          ["Split down", "pane.split", { direction: "down", pane: tg.pane }],
+          [pane.zoomed ? "Unzoom" : "Zoom", "pane.zoom", { pane: tg.pane }],
+        ] : []),
+        ...(term ? [
+          toProgram
+            ? ["Use Herdr right-click menu", "terminal.right_click", { terminal: term.address, to: "menu" }]
+            : ["Send right-clicks to pane", "terminal.right_click", { terminal: term.address, to: "program" }],
+        ] : []),
+        ...(parent ? [[`Send back to ${parent.name || parent.address}`, "terminal.park", { terminal: term.address }]] : []),
+        ...(tg.withTab && tabId ? [["Rename tab", "tab.rename", { id: tabId }]] : []),
+        ...(term ? terminalItems([term.address], all, visible) : []),
+        ...(inTab ? [["Close pane", "pane.close", { pane: tg.pane }]] : []),
+        ...(tg.withTab && tabId ? [["Close tab", "tab.close", { id: tabId }]] : []),
+      ];
+    }
+    case "tab": {
+      const visible = panes();
+      const addresses = [...new Set(visible.filter(x => x.tab === tg.id && x.terminal).map(x => x.terminal))];
+      return [
+        ["Rename", "tab.rename", { id: tg.id }],
+        ["New tab", "tab.new", { space: tg.space }],
+        ...terminalItems(addresses, terminals(), visible),
+        ["Close", "tab.close", { id: tg.id }],
+      ];
+    }
+    case "space":
+      return [
+        ["Rename", "space.rename", { id: tg.id }],
+        ...(git ? [["New worktree", "worktree", { space: tg.id, action: "new" }], ["Open worktree", "worktree", { space: tg.id, action: "open" }]] : []),
+        ...(git === "linked" ? [["Remove worktree", "worktree", { space: tg.id, action: "remove" }]] : []),
+        ["Close", "space.close", { id: tg.id }],
+      ];
+    default:
+      return [
+        ["New space", "space.new", {}],
+        ["Keybinds", "app.help", {}],
+        ["Theme: graphite", "app.theme", { name: "graphite" }],
+        ["Theme: ink", "app.theme", { name: "ink" }],
+        ["Theme: moss", "app.theme", { name: "moss" }],
+        ["Theme: atom one dark", "app.theme", { name: "atom-one-dark" }],
+      ];
+  }
+}
+
+function menuIcon(command, args) {
+  if (command === "copy") return "mods/shepherd-workspace/icons/copy.svg";
+  const name = command.endsWith(".close") ? "x"
+    : command === "badge" || command.endsWith(".rename") ? "square-pen"
+    : command.endsWith(".new") ? "plus"
+    : command === "worktree" ? "git-branch"
+    : command === "app.help" ? "terminal"
+    : command === "app.theme" ? "settings"
+    : command === "pane.split" ? (args?.direction === "down" ? "panel-bottom" : "panel-right")
+    : command === "pane.zoom" ? "square" : "terminal";
+  return `mods/workspace-chrome/${name}.svg`;
+}
+
+function shortcut(bindings, name, args) {
+  if (name === "copy") return "";
+  const value = args && Object.values(args)[0];
+  const k = bindings.find(b => b.section === "global" && (b.action === name || b.action === `${name}:${value}`));
+  return k ? k.keys : "";
+}
+
+function separated(list, i) {
+  if (i === 0) return false;
+  const [, command] = list[i], [, before] = list[i - 1];
+  if (command === "copy") return before !== "copy";
+  if (command.endsWith(".close")) return !before.endsWith(".close");
+  return command === "app.help" || (command === "app.theme" && before !== "app.theme");
+}
+
+export default class Menu extends View {
+  init(_props, cx) {
+    this.at = 0;
+    this.git = null;
+    this.badge = null;
+    this.handle = cx.focus_handle();
+    this.handle.focus();
+    const p = props();
+    const space = p?.tab === "space" && spaces().find(s => s.id === p.target?.id);
+    const folder = space && place(space);
+    if (folder) {
+      cx.spawn(async cx => {
+        this.git = await repository(exec, { cwd: folder, on: space.machine })
+          .then(r => (r.linked ? "linked" : "main"), () => null);
+        cx.notify();
+      });
+    }
+  }
+
+  choose(it, cx) {
+    if (!it) return;
+    if (it[1] === "badge") {
+      this.badge = { ...it[2], error: null };
+      this.badgeInput = InputState.new({ placeholder: "Up to 24 characters" });
+      let current = it[2].current;
+      try {
+        const data = JSON.parse(current);
+        if (typeof data?.text === "string") {
+          this.badge.data = data;
+          current = data.text;
+        }
+      } catch {}
+      this.badgeInput.set_value(current);
+      this.badgeInput.on("change", (_e, cx) => {
+        const value = [...this.badgeInput.value().replace(/[\u0000-\u001f\u007f]/g, " ")];
+        if (value.length > 24) this.badgeInput.set_value(value.slice(0, 24).join(""));
+        else if (value.join("") !== this.badgeInput.value()) this.badgeInput.set_value(value.join(""));
+        if (this.badge) this.badge.error = null;
+        cx.notify();
+      });
+      this.badgeInput.on("submit", (_e, cx) => this.saveBadge(cx));
+      this.badgeInput.focus();
+      cx.notify();
+      return;
+    }
+    closeOverlay(props()?.overlay);
+    if (it[1] === "copy") {
+      cx.write_to_clipboard(it[2].text);
+      const first = it[2].text.split("\n")[0];
+      notify({ title: "Copied", body: it[2].text.includes("\n") ? `${first} …` : first, level: "success" });
+    } else if (it[1] === "worktree") {
+      openOverlay({ mod: "worktree", kind: "dialog", ...(it[2].action === "open" ? { width: 560, height: 480 } : { width: 440, height: 260 }), props: it[2] });
+    } else {
+      run(it[1], it[2]);
+    }
+  }
+
+  saveBadge(cx, clear = false) {
+    const editor = this.badge;
+    if (!editor || editor.saving) return;
+    const value = clear ? "" : [...this.badgeInput.value().replace(/[\u0000-\u001f\u007f]/g, " ")].slice(0, 24).join("").trim();
+    editor.saving = true;
+    cx.notify();
+    const label = value && editor.data ? JSON.stringify({ ...editor.data, text: value }) : value;
+    cx.spawn(async cx => {
+      try {
+        const r = await hc(["label", editor.address, `${LABELS.badge}=${label}`]);
+        if (r.code !== 0) throw Error((r.stderr || r.stdout || "hc label failed").trim());
+        closeOverlay(props()?.overlay);
+      } catch (error) {
+        editor.saving = false;
+        editor.error = String(error.message ?? error).slice(0, 120);
+        cx.notify();
+      }
+    });
+  }
+
+  render(cx) {
+    const t = theme();
+    const list = this.badge ? [] : items(props(), this.git);
+    const bindings = this.badge ? [] : keys();
+    return v_flex()
+      .id("menu").track_focus(this.handle).w_full().min_h(0).p(5).bg(t.popover).text_size(12.8)
+      .on_key_down((e, cx) => {
+        if (this.badge) {
+          if (this.badge.saving) return;
+          if (e.key === "escape") { this.badge = null; this.handle.focus(); cx.notify(); }
+          else if (e.key === "enter") this.saveBadge(cx);
+          return;
+        }
+        if (e.key === "down") this.at = (this.at + 1) % list.length;
+        else if (e.key === "up") this.at = (this.at + list.length - 1) % list.length;
+        else if (e.key === "enter") this.choose(list[this.at], cx);
+        else if (e.key === "escape") closeOverlay(props().overlay);
+        else return;
+        cx.notify();
+      })
+      .children(this.badge ? this.renderBadge(t, cx) : list.map((it, i) =>
+        v_flex()
+          .when(separated(list, i), el => el.child(div().mx(7).my(4).h(1).bg(t.border)))
+          .child(h_flex()
+            .id(`mi-${i}`).h(29).px(8).gap(9).rounded(7).items_center().justify_between().text_color(t.foreground)
+            .when(i === this.at, el => el.bg(t.selected))
+            .hover(s => s.bg(t.hover))
+            .on_click((_e, cx) => this.choose(it, cx))
+            .child(svg(menuIcon(it[1], it[2])).size(14).flex_none().text_color(t.muted))
+            .child(div().flex_1().child(it[0]))
+            .child(div().text_size(11).text_color(t.dim).child(shortcut(bindings, it[1], it[2]))))
+      ));
+  }
+
+  renderBadge(t, cx) {
+    const row = (label, action) => h_flex().h(30).px(8).gap(8).items_center().rounded(7).hover(s => s.bg(t.hover))
+      .on_click((_e, cx) => action(cx)).child(div().text_color(t.foreground).child(label));
+    return [
+      div().px(8).py(5).text_color(t.foreground).child(this.badge.current ? "Edit badge" : "Set badge"),
+      div().w_full().child(Input.new(this.badgeInput).w_full().px(8).py(5).rounded(7).border_1().border_color(t.input).bg(t.background).text_size(12.8).text_color(t.foreground)),
+      row("Save", cx => this.saveBadge(cx)),
+      ...(this.badge.current ? [row("Clear badge", cx => this.saveBadge(cx, true))] : []),
+      row("Cancel", cx => { if (this.badge.saving) return; this.badge = null; this.handle.focus(); cx.notify(); }),
+      ...(this.badge.error ? [div().px(8).text_size(11).text_color(t.blocked).child(this.badge.error)] : []),
+    ];
+  }
+}

@@ -1,1 +1,0 @@
-../../shared/sidebar.js

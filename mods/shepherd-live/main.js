@@ -1,17 +1,29 @@
+// Live website and mobile simulator screenshot preview panel.
+// Reads optional simulator host list and Android AVD from ~/.config/herdr-app/preview-hosts.json.
+
+import { LABELS } from "../../core/protocol.js";
+import { machineOf } from "../../core/platform.js";
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState, Popover } from "gpui-base";
 import { appHome, checking, exec, machines, nextCommand, panes, run, terminals, theme, window } from "herdr";
+import * as fs from "fs/promises";
 
-// An explicit preview label may name a URL or a simulator. Never boot a device on focus.
-function source(pane, raw) {
-  const host = pane?.terminal?.includes("/") ? pane.terminal.split("/")[0] : "local";
-  const state = { platform: "web", machine: host, target: "raccoon", url: "", live: false, ready: false };
+function parsePreviewConfig(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return { simulators: [] };
+  if (Array.isArray(raw.simulators)) return { simulators: raw.simulators.filter(s => typeof s === "string" && s.trim()) };
+  if (raw.hosts && typeof raw.hosts === "object") return { simulators: Object.keys(raw.hosts) };
+  return { simulators: Object.keys(raw).filter(k => typeof raw[k] === "string") };
+}
+
+function source(pane, raw, defaultSimTarget) {
+  const host = machineOf(pane?.terminal) || "local";
+  const state = { platform: "web", machine: host, target: defaultSimTarget, url: "", live: false, ready: false };
   if (!raw) return state;
   let spec = raw;
   try { spec = JSON.parse(raw); } catch {}
   if (["ios", "android"].includes(spec?.platform)) {
     state.platform = spec.platform;
-    if (["otter", "raccoon"].includes(spec.target)) state.target = spec.target;
+    if (typeof spec.target === "string" && spec.target.trim()) state.target = spec.target.trim();
     state.ready = true;
     return state;
   }
@@ -29,6 +41,7 @@ function source(pane, raw) {
 export default class ShepherdLive extends View {
   init(_props, cx) {
     this.saved = new Map();
+    this.configuredSimulators = [];
     this.url = InputState.new({ placeholder: "http://localhost:3000" });
     this.url.on("submit", (_e, cx) => this.capture("capture", cx));
     this.url.on("change", (_e, cx) => {
@@ -39,6 +52,7 @@ export default class ShepherdLive extends View {
       cx.notify();
     });
     this.version = 0;
+    this.loadConfig(cx);
     this.follow(cx);
     if (checking()) return;
     cx.spawn(async cx => {
@@ -49,23 +63,43 @@ export default class ShepherdLive extends View {
     });
     cx.timer.every(500, cx => { if (window()?.visible !== false) this.follow(cx); });
     cx.timer.every(3000, cx => {
-      if (this.live && !this.busy && this.platform !== "web" && window()?.visible !== false)
+      if (this.live && !this.busy && this.platform !== "web" && window()?.visible !== false) {
         this.capture("capture", cx, true);
+      }
     });
+  }
+
+  loadConfig(cx) {
+    if (checking()) return;
+    cx.spawn(async cx => {
+      try {
+        const text = await fs.readFile(`${appHome()}/preview-hosts.json`, "utf8");
+        this.configuredSimulators = parsePreviewConfig(JSON.parse(text)).simulators;
+        if (!this.target && this.configuredSimulators.length) this.target = this.configuredSimulators[0];
+        cx.notify();
+      } catch {}
+    });
+  }
+
+  simulatorHosts() {
+    if (this.configuredSimulators.length) return this.configuredSimulators;
+    const connected = machines().filter(m => m.name && (m.layout === "ready" || m.state === "connected")).map(m => m.name);
+    return ["local", ...connected];
   }
 
   follow(cx) {
     if (this.pinned) return;
     const pane = panes().find(p => p.focused);
     const key = pane?.terminal ?? pane?.pane ?? "";
-    const raw = pane?.terminal && terminals().find(t => t.address === key)?.labels?.["shepherd.preview"];
+    const raw = pane?.terminal && terminals().find(t => t.address === key)?.labels?.[LABELS.preview];
     if (this.key === key && this.raw === raw) return;
     if (this.key) {
       const { platform, machine, target, live, ready } = this;
       this.saved.set(this.key, { platform, machine, target, live, ready, url: this.url.value(), raw: this.raw });
     }
     const prev = this.saved.get(key);
-    const state = prev && prev.raw === raw ? prev : source(pane, raw);
+    const defaultTarget = this.simulatorHosts()[0] ?? "local";
+    const state = prev && prev.raw === raw ? prev : source(pane, raw, defaultTarget);
     this.key = key;
     this.raw = raw;
     this.platform = state.platform;
@@ -102,8 +136,12 @@ export default class ShepherdLive extends View {
       if (this.running !== this.version) this.queued = action;
       return;
     }
-    const state = { version: this.version, platform: this.platform, target: this.platform === "web" ? this.machine : this.target,
-      url: this.platform === "web" ? this.url.value().trim() : "-" };
+    const state = {
+      version: this.version,
+      platform: this.platform,
+      target: this.platform === "web" ? this.machine : this.target,
+      url: this.platform === "web" ? this.url.value().trim() : "-",
+    };
     if (state.platform === "web" && !state.url) { this.error = "Enter a URL"; cx.notify(); return; }
     if (state.platform === "web") this.ready = true;
     this.running = state.version;
@@ -139,9 +177,10 @@ export default class ShepherdLive extends View {
   render(cx) {
     const t = theme(), web = this.platform === "web";
     const current = web ? this.machine : this.target;
-    const hosts = web ? ["local", ...machines().filter(m => m.name && (m.layout === "ready" || m.state === "connected")).map(m => m.name)]
-      : ["raccoon", "otter"];
-    const title = name => name === "local" ? "This computer" : name;
+    const hosts = web
+      ? ["local", ...machines().filter(m => m.name && (m.layout === "ready" || m.state === "connected")).map(m => m.name)]
+      : this.simulatorHosts();
+    const title = name => (name === "local" ? "This computer" : name);
     const icon = (file, size = 14) => svg("mods/workspace-chrome/" + file + ".svg").size(size).flex_none();
     const button = (id, tip, child, act, on = false) => h_flex().id("live-" + id).h(28).px(7).flex_none()
       .rounded(6).items_center().justify_center().cursor_pointer().text_size(12)
@@ -166,7 +205,7 @@ export default class ShepherdLive extends View {
             else this.target = name;
             this.select(this.platform, cx);
           }))));
-    const refresh = this.busy ? icon("spinner").spin(900) : svg("mods/shepherd-quota/icons/refresh.svg").size(14);
+    const refresh = this.busy ? icon("spinner").spin(900) : svg("mods/shepherd-workspace/icons/refresh.svg").size(14);
     return v_flex().id("shepherd-live").size_full().min_h(0).bg(t.background).text_color(t.foreground).text_size(13)
       .child(h_flex().h(42).px(11).gap(2).items_center().flex_none()
         .child(div().pl(3).font_semibold().child("Preview")).child(div().flex_1())

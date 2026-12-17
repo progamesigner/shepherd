@@ -267,7 +267,7 @@
     4,
     8
   ],
-  "terminal_menu": "shepherd-menu",
+  "terminal_menu": "shepherd-workspace",
   "children": [
     {
       "id": "sidebar",
@@ -287,7 +287,8 @@
           },
           "window_drag": true,
           "content": {
-            "mod": "shepherd-brand"
+            "mod": "shepherd-workspace",
+            "props": { "view": "brand" }
           }
         },
         {
@@ -303,7 +304,8 @@
               },
               "min": 90,
               "content": {
-                "mod": "workspace-agents"
+                "mod": "shepherd-workspace",
+                "props": { "view": "agents" }
               }
             },
             {
@@ -313,7 +315,8 @@
                 "px": 64
               },
               "content": {
-                "mod": "shepherd-quota"
+                "mod": "shepherd-workspace",
+                "props": { "view": "quota" }
               }
             }
           ]
@@ -333,8 +336,9 @@
           },
           "window_drag": true,
           "content": {
-            "mod": "shepherd-tabs",
+            "mod": "shepherd-workspace",
             "props": {
+              "view": "tabs",
               "panels": {
                 "project": { "title": "Project", "icon": "mods/shepherd-project/history/icons/folder.svg" },
                 "preview": { "title": "Preview", "icon": "mods/workspace-chrome/monitor.svg" }
@@ -401,7 +405,8 @@
                           "lone": false,
                           "header": {
                             "content": {
-                              "mod": "shepherd-pane"
+                              "mod": "shepherd-workspace",
+                              "props": { "view": "pane" }
                             },
                             "program_background": true,
                             "height": 32,

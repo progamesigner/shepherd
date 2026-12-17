@@ -1,5 +1,5 @@
 {
   "layout:Shepherd": {
-    "ctrl-`": "shepherd-tabs.chat"
+    "ctrl-`": "shepherd-workspace.chat"
   }
 }

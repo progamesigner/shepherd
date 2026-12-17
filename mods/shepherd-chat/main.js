@@ -14,9 +14,11 @@
 // footer shows it), the model (/model) and the effort (/effort), and completes / commands,
 // skills and @ files. Each terminal keeps its own draft, attachments and conversation.
 
-import { findNode, icon } from "./ui.js";
-import { status as gitStatus } from "./git.js";
-import { session as readSession } from "./data.js";
+import { findNode, icon } from "../../core/ui.js";
+import { status as gitStatus } from "../../core/git.js";
+import { SHARED, session as readSession } from "../../core/protocol.js";
+import { machineOf as rawMachineOf, shortPath as formatShortPath } from "../../core/platform.js";
+import { hash, imageSize, openThing, pickFiles, pasteFiles, fence } from "./helpers.js";
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
 import { agents, terminals, panes, spaces, layout, hc, exec, theme, shared, settings, window, home, appHome, nextCommand, notify, checking } from "herdr";
@@ -25,94 +27,26 @@ import { Buffer } from "buffer";
 import { READER, PROGRAMS, OPENCODE, LOCATE, CATALOG, SKILL_HOMES, FILES, modeOnScreen, kindOf, KIND_NAMES } from "./reader.js";
 import { BUILTIN, MODELS, EFFORTS, MODES } from "./commands.js";
 
-const FIRST_BYTES = 4000000; // the first read starts this far from the transcript's end
-const KEEP = 600; // items kept per conversation
-const SHOWN = 120; // items drawn; "Show earlier" draws more
-const SESSIONS = 8; // conversations kept in memory
-const RELOCATE_MS = 15000; // how often to look again for the session (after /clear or /resume)
-const CHATS = "shepherd.chat";
+const FIRST_BYTES = 4000000;
+const KEEP = 600;
+const SHOWN = 120;
+const SESSIONS = 8;
+const RELOCATE_MS = 15000;
+const CHATS = SHARED.chat;
 const CACHE = "data/shepherd-chat";
-const WIDTH = 860; // the conversation's column
+const WIDTH = 860;
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp)$/i;
 
-const machineOf = (address) => (address?.includes("/") ? address.slice(0, address.indexOf("/")) : null);
-const sleep = (s) => exec("sleep", [String(s)]).catch(() => {});
-const norm = (s) => String(s ?? "").replace(/<\/?pasted_content[^>]*>/g, "").replace(/\s+/g, " ").trim();
-const quote = (p) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`);
-
-function hash(s) {
-  let h = 2166136261;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
-  return (h >>> 0).toString(36);
-}
-
-// An image's pixel size from its header (PNG, GIF, WebP, JPEG), or null.
-function imageSize(b) {
-  try {
-    if (b.length > 24 && b[0] === 0x89 && b[1] === 0x50) return { w: b.readUInt32BE(16), h: b.readUInt32BE(20) };
-    if (b.length > 10 && b.toString("ascii", 0, 3) === "GIF") return { w: b.readUInt16LE(6), h: b.readUInt16LE(8) };
-    if (b.length > 30 && b.toString("ascii", 0, 4) === "RIFF" && b.toString("ascii", 8, 12) === "WEBP") {
-      const k = b.toString("ascii", 12, 16);
-      if (k === "VP8 ") return { w: b.readUInt16LE(26) & 0x3fff, h: b.readUInt16LE(28) & 0x3fff };
-      if (k === "VP8L") { const v = b.readUInt32LE(21); return { w: (v & 0x3fff) + 1, h: ((v >> 14) & 0x3fff) + 1 }; }
-      if (k === "VP8X") return { w: b.readUIntLE(24, 3) + 1, h: b.readUIntLE(27, 3) + 1 };
-    }
-    if (b[0] === 0xff && b[1] === 0xd8) {
-      let i = 2;
-      while (i + 9 < b.length) {
-        if (b[i] !== 0xff) { i++; continue; }
-        const m = b[i + 1];
-        if (m >= 0xc0 && m <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(m)) return { w: b.readUInt16BE(i + 7), h: b.readUInt16BE(i + 5) };
-        i += 2 + b.readUInt16BE(i + 2);
-      }
-    }
-  } catch {}
-  return null;
-}
-
-// Opens a link or a file with this computer's default app.
-function openThing(target) {
-  const platform = window()?.platform;
-  const [command, args] = platform === "macos" ? ["open", [target]] : platform === "windows" ? ["explorer.exe", [target]] : ["xdg-open", [target]];
-  exec(command, args).catch(() => {});
-}
-
-// The system's file picker (macOS): chosen paths, or [] when cancelled.
-async function pickFiles() {
-  const r = await exec("osascript", ["-e", 'set fs to choose file with prompt "Attach to your message" with multiple selections allowed',
-    "-e", 'set out to ""', "-e", "repeat with f in fs", "-e", "set out to out & POSIX path of f & linefeed", "-e", "end repeat", "-e", "return out"]).catch(() => null);
-  return r?.code === 0 ? r.stdout.split("\n").map((l) => l.trim()).filter(Boolean) : [];
-}
-
-// What a paste without text holds (macOS): a picture saved as a PNG at `path`, else the files
-// copied in Finder. Their paths, or [].
-async function pasteFiles(path) {
-  const img = await exec("osascript", ["-e", `set f to open for access (POSIX file "${path}") with write permission`,
-    "-e", "write (the clipboard as «class PNGf») to f", "-e", "close access f"]).catch(() => null);
-  if (img?.code === 0) return [path];
-  const files = await exec("osascript", ["-e", "set out to \"\"", "-e", "try",
-    "-e", "repeat with f in (the clipboard as list)", "-e", "try",
-    "-e", "set out to out & POSIX path of (f as «class furl») & linefeed", "-e", "end try", "-e", "end repeat",
-    "-e", "end try", "-e", "if out is \"\" then set out to POSIX path of (the clipboard as «class furl»)", "-e", "return out"]).catch(() => null);
-  return files?.code === 0 ? files.stdout.split("\n").map((l) => l.trim()).filter(Boolean) : [];
-}
+const machineOf = address => rawMachineOf(address) || null;
+const sleep = s => exec("sleep", [String(s)]).catch(() => {});
+const norm = s => String(s ?? "").replace(/<\/?pasted_content[^>]*>/g, "").replace(/\s+/g, " ").trim();
+const quote = p => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`);
 
 let keysBound = false;
 
-function shortPath(path, cwd) {
-  if (typeof path !== "string") return "";
-  if (cwd && path.startsWith(cwd + "/")) return path.slice(cwd.length + 1);
-  const h = home();
-  return path.replace(/^\/(home|Users)\/[^/]+(?=\/)/, "~").replace(h, "~");
-}
+const shortPath = (p, cwd) => formatShortPath(p, cwd, home());
 
-const firstLine = (s) => (typeof s === "string" ? s.split("\n").find((l) => l.trim()) ?? "" : "");
-
-// A code block that survives backticks in its content.
-function fence(text, lang = "") {
-  const ticks = Math.max(3, ...[...(text.matchAll(/`{3,}/g))].map((m) => m[0].length + 1));
-  return `${"`".repeat(ticks)}${lang}\n${text}\n${"`".repeat(ticks)}`;
-}
+const firstLine = s => (typeof s === "string" ? s.split("\n").find(l => l.trim()) ?? "" : "");
 
 // Agents name the same tools differently: each call as Claude Code's tool and its inputs.
 const TOOL_NAMES = {

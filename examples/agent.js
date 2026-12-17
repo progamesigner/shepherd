@@ -1,5 +1,5 @@
-// Copy data.js into your mod. Pass any compatible source to use a different backend.
-import * as labels from "./data.js";
+// Standalone example: reads Shepherd labels and app feeds without mounting any Shepherd view.
+import * as labels from "../core/protocol.js";
 
 export function agentCard(terminal, space, shared, source = labels) {
   const session = source.session(terminal);
