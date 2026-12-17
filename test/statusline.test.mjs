@@ -111,7 +111,7 @@ test("installed native statuslines forward the original JSON asynchronously and 
     execFileSync("sh", [join(root, "install.sh"), "--cli-only"],
       { env: { ...env, SHEPHERD_TARGET: home, COPILOT_HOME: join(home, ".copilot") } });
     assert.equal(readFileSync(join(home, ".codex/config.toml"), "utf8"), config);
-    const reporter = join(home, ".local/libexec/shepherd/report");
+    const reporter = join(home, ".local/bin/.shepherd-libexec/report");
     writeFileSync(reporter, `#!/usr/bin/env node
 const fs = require('node:fs');
 const prefix = process.env.HOME + '/' + process.env.STATUSLINE_PROBE;
@@ -140,4 +140,21 @@ process.stdin.on('end', () => {
       assert.equal(result.status, 0); assert.match(result.stdout, /--mode.*auto/);
     }
   }
+});
+
+test("installed shepherd runs its helpers and reports without ~/.local/libexec", async () => {
+  const { home, env, state, run } = fixture();
+  const installed = join(home, ".local/bin/shepherd");
+  execFileSync("sh", [join(root, "install.sh"), "--cli-only"],
+    { env: { ...env, SHEPHERD_TARGET: home, COPILOT_HOME: join(home, ".copilot") } });
+  assert.ok(!existsSync(join(home, ".local/libexec")));
+  for (const agent of [...agents, "codex"]) {
+    const result = spawnSync(installed, ["statusline", agent, "--help"], { env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr); assert.match(result.stdout, /auto/);
+  }
+  assert.equal(run("claude", "auto", state, installed), "Cache 87%\n");
+  await reported(home);
+  assert.match(readFileSync(join(home, "labels"), "utf8"), /shepherd\.session=/);
+  for (const name of ["report", "handoff", "codex-statusline", "copilot-status"])
+    assert.match(readFileSync(`${installed}-${name}`, "utf8"), new RegExp(`/\\.shepherd-libexec/${name}"`));
 });

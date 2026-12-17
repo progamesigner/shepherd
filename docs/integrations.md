@@ -93,7 +93,7 @@ Background checks cover running providers. If a report is stale, the machine hol
 | `shepherd open overview` | Viewing computer | Opens Raven's Rest if installed. Otherwise the command does nothing. |
 | `shepherd open swarm` | Viewing computer | Toggles the Maestro sidebar without changing Project or Preview. If Maestro is missing, shows an installation hint. |
 
-The [dispatcher](../bin/shepherd) lives in `~/.local/bin`. Its helpers live in `~/.local/libexec/shepherd`. Existing configurations can keep using `shepherd-report`, `shepherd-codex-statusline`, `shepherd-copilot-status` and `shepherd-handoff`.
+The [dispatcher](../bin/shepherd) lives in `~/.local/bin`. Its helpers live in `~/.local/bin/.shepherd-libexec`. Existing configurations can keep using `shepherd-report`, `shepherd-codex-statusline`, `shepherd-copilot-status` and `shepherd-handoff`.
 
 ## Check an installation
 

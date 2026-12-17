@@ -50,7 +50,7 @@ install_app () {
 
 install_cli () {
     for file in "$ROOT"/libexec/shepherd/*; do
-        dest="$TARGET/.local/libexec/shepherd/${file##*/}"
+        dest="$TARGET/.local/bin/.shepherd-libexec/${file##*/}"
         ensure "$dest"
         cp "$file" "$dest"
         chmod +x "$dest"
@@ -64,7 +64,7 @@ install_cli () {
     # Keep older hooks working without installing five copies of the dispatcher.
     for name in report handoff codex-statusline copilot-status; do
         ensure "$cli-$name"
-        printf '#!/bin/sh\nexec "${0%%/*}/../libexec/shepherd/%s" "$@"\n' "$name" > "$cli-$name"
+        printf '#!/bin/sh\nexec "${0%%/*}/.shepherd-libexec/%s" "$@"\n' "$name" > "$cli-$name"
         chmod +x "$cli-$name"
     done
 

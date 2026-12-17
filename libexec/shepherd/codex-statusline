@@ -99,7 +99,10 @@ def report(thread):
         return
     _reported = text
     try:
-        cli = os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../bin/shepherd")
+        here = os.path.dirname(os.path.abspath(__file__))
+        cli = os.path.join(here, "../shepherd")
+        if not os.path.isfile(cli):
+            cli = os.path.join(here, "../../bin/shepherd")
         subprocess.Popen([cli, "report"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                          stderr=subprocess.DEVNULL, start_new_session=True).communicate(text.encode(), timeout=5)
     except (OSError, subprocess.SubprocessError):

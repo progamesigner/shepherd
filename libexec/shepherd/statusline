@@ -27,7 +27,8 @@ esac
 
 IFS= read -r -d '' input
 if [ -n "${HC_TERMINAL_ID:-}" ]; then
-    cli="${BASH_SOURCE[0]%/*}/../../bin/shepherd"
+    cli="${BASH_SOURCE[0]%/*}/../shepherd"
+    [ -f "$cli" ] || cli="${BASH_SOURCE[0]%/*}/../../bin/shepherd"
     { printf '%s' "$input" | "$cli" report; } >/dev/null 2>&1 &
 fi
 if [ "$mode" = auto ]; then

@@ -124,8 +124,8 @@ test("CLI install and reinstall preserve Codex's selected mode and alias argumen
         { input: resource(state, 0), env, encoding: "utf8" }), expected);
     }
   }
-  assert.equal(readFileSync(join(home, ".local/libexec/shepherd/codex-statusline.bak"), "utf8"),
-    readFileSync(join(home, ".local/libexec/shepherd/codex-statusline"), "utf8"));
+  assert.equal(readFileSync(join(home, ".local/bin/.shepherd-libexec/codex-statusline.bak"), "utf8"),
+    readFileSync(join(home, ".local/bin/.shepherd-libexec/codex-statusline"), "utf8"));
 });
 
 test("a weekly primary window is labelled weekly, with no 5h", () => {

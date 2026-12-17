@@ -32,4 +32,7 @@ case "${1-}" in
         ;;
     *) usage >&2; exit 2 ;;
 esac
-exec "${0%/*}/../libexec/shepherd/$command" "$@"
+# Installed helpers sit beside the CLI; a repository checkout keeps them in libexec.
+helpers=${0%/*}/.shepherd-libexec
+[ -d "$helpers" ] || helpers=${0%/*}/../libexec/shepherd
+exec "$helpers/$command" "$@"
