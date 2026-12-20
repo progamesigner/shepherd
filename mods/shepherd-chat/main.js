@@ -5,19 +5,16 @@
 // tab and keeps shared("shepherd.chat")[tab] = the terminal this page shows. The tab's panes
 // never change, so other Herdr clients see nothing of it.
 //
-// What it shows comes from the agent's transcript, read on the agent's machine (reader.js):
-// Claude Code keeps ~/.claude/sessions/<pid>.json for each process, naming its session, and
-// the transcript is that session's file under ~/.claude/projects. Messages typed here go in
-// with `hc send` (files first with `hc put` when the agent is on another machine); while the
-// agent is blocked on a question, the question and its choices are read off its screen and
-// answered with `hc keys`. The composer picks the permission mode (shift+tab until its
-// footer shows it), the model (/model) and the effort (/effort), and completes / commands,
-// skills and @ files. Each terminal keeps its own draft, attachments and conversation.
+// What it shows comes from the agent's transcript, read on the agent's machine (reader.js).
+// Messages, cancellations, and blocked attention responses go through `shepherd act` on the
+// agent's machine, reading structured prompts from `shepherd.activity` (protocol v2). Each
+// terminal keeps its own draft, attachments and conversation.
 
 import { findNode, icon } from "../../core/ui.js";
 import { status as gitStatus } from "../../core/git.js";
-import { SHARED, session as readSession } from "../../core/protocol.js";
-import { machineOf as rawMachineOf, shortPath as formatShortPath } from "../../core/platform.js";
+import { SHARED, session as readSession, activity as readActivity } from "../../core/protocol.js";
+import { summarizeActivity } from "../../core/activity.js";
+import { machineOf as rawMachineOf, localId, shortPath as formatShortPath } from "../../core/platform.js";
 import { hash, imageSize, openThing, pickFiles, pasteFiles, fence } from "./helpers.js";
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
@@ -114,63 +111,6 @@ function diffLines(t, input, mono) {
   return v_flex().w_full().rounded(6).overflow_hidden().border(1).border_color(t.border).py(4).children(rows);
 }
 
-// The question an agent is blocked on, from its screen: the lines above its choices (back to
-// a rule or a gap), the question itself, and the choices. Choices are numbered ("1. Yes",
-// answered with their number) or a ❯ menu (answered by moving there and pressing Enter).
-// Null when there are none.
-function parsePrompt(screen) {
-  // Boxes around a prompt (Copilot draws one) are not part of its lines.
-  const lines = screen.replace(/\r/g, "").split("\n").map((l) => l.replace(/\s+$/, "").replace(/^(\s*)[│┃]\s?/, "$1").replace(/\s*[│┃]$/, ""));
-  const numbered = /^\s*(?:[❯›>▶]\s*)?(\d{1,2})[.)]\s+(.+)$/;
-  const cursor = /^(\s*)[❯›▶>]\s+(\S.*)$/;
-  let first = -1, last = -1, options = [];
-  for (let i = lines.length - 1; i >= 0; i--) if (numbered.test(lines[i])) { last = i; break; }
-  if (last >= 0) {
-    // A long choice wraps onto lines indented past its number.
-    const wraps = (l) => l != null && !numbered.test(l) && /^\s{4,}\S/.test(l);
-    while (wraps(lines[last + 1])) last++;
-    first = last;
-    while (first > 0 && (numbered.test(lines[first - 1]) || (wraps(lines[first - 1]) && lines.slice(0, first - 1).some((l) => numbered.test(l))))) first--;
-    while (!numbered.test(lines[first])) first++;
-    for (let i = first; i <= last; i++) {
-      const m = numbered.exec(lines[i]);
-      if (m) options.push({ n: m[1], label: m[2].trim(), selected: /^\s*[❯›>▶]/.test(lines[i]), keys: [m[1]] });
-      else options.at(-1).label += ` ${lines[i].trim()}`;
-    }
-    // Some agents (Codex) only move to a number: where one is marked, move there and press Enter.
-    const at = options.findIndex((o) => o.selected);
-    if (at >= 0) options.forEach((o, i) => { const d = i - at; o.keys = [...Array(Math.abs(d)).fill(d > 0 ? "down" : "up"), "enter"]; });
-  } else {
-    const at = lines.findLastIndex((l) => cursor.test(l));
-    if (at < 0) return null;
-    const col = lines[at].search(/\S/) + 2;
-    const sibling = (l) => l != null && !cursor.test(l) && l.length > col && /^\s+$/.test(l.slice(0, col)) && l[col] !== " " && l.search(/\S/) === col;
-    first = at; last = at;
-    while (sibling(lines[first - 1])) first--;
-    while (sibling(lines[last + 1])) last++;
-    const sel = at - first;
-    for (let i = first; i <= last; i++) {
-      const d = i - first - sel;
-      options.push({ n: String(i - first + 1), label: lines[i].trim().replace(/^[❯›▶>]\s+/, ""), selected: i === at,
-        keys: [...Array(Math.abs(d)).fill(d > 0 ? "down" : "up"), "enter"] });
-    }
-  }
-  let q = first - 1;
-  while (q >= 0 && !lines[q].trim()) q--;
-  const question = q >= 0 && /[?？:：]\s*$/.test(lines[q]) ? lines[q].trim().replace(/^[│|]\s*/, "") : null;
-  const top = question ? q - 1 : q;
-  // Back to the box's edge (a solid rule); dashed rules inside it are left out.
-  const dashed = (l) => /^[\s╌┄┈┅┉-]+$/.test(l) && /[╌┄┈┅┉]|-{6,}/.test(l);
-  let from = top;
-  while (from > 0 && !/^[\s│|]*[─━—]{6,}/.test(lines[from - 1]) && top - from < 14) from--;
-  const context = lines.slice(Math.max(0, from), top + 1).filter((l) => !dashed(l))
-    .map((l) => l.replace(/^[\s│|╭╰]+|[│|╮╯]+$/g, "").trimEnd())
-    .filter((l, i, a) => l.trim() || (i > 0 && a[i - 1].trim()));
-  while (context.length && !context.at(-1).trim()) context.pop();
-  return { question, options, context: context.slice(-14) };
-}
-
-
 const newSession = (address) => ({
   address, path: null, items: [], results: new Map(), offset: 0, located: 0, searched: false, error: null,
   mode: null, pending: [], open: new Set(), shown: SHOWN, draft: "", attach: [], catalog: null, files: null, chosen: null,
@@ -182,8 +122,6 @@ export default class Chat extends View {
     this.sessions = new Map(); // address -> its conversation, draft and attachments
     this.s = null;
     this.images = new Map(); // Only in-flight thumbnails need a shared lookup.
-    this.prompt = null;
-    this.answered = 0;
     this.menu = null; // the / or @ completion: {type, items, sel, start}
     this.picker = null; // "mode" | "model" | "effort"
     this.scroll = ScrollHandle.new();
@@ -246,21 +184,17 @@ export default class Chat extends View {
     this.input.set_value(s.draft ?? "");
     this.menu = null;
     this.picker = null;
-    this.prompt = null;
     s.follow = true;
     this.scrollDown = true;
     return s;
   }
 
-  // A hidden page does nothing: no reads, no screen scraping.
+  // A hidden page does nothing: no transcript reads.
   tick(cx) {
     if (!this.visible()) return;
     const { address } = this.where();
     if (!address) return;
     const s = this.use(address);
-    const agent = agents().find((a) => a.address === address);
-    if (agent?.status === "blocked") this.readPrompt(cx, address);
-    else if (this.prompt) { this.prompt = null; cx.notify(); }
     if (s.chosen && Date.now() - s.chosen.at > 30000) s.chosen = null;
     this.poll(cx, s);
     this.pollGit(cx, s);
@@ -380,32 +314,26 @@ export default class Chat extends View {
       .child(image(c.rel).w(Math.max(24, Math.round(c.w * k))).h(Math.max(24, Math.round(c.h * k))));
   }
 
-  // ---- the agent's questions ----
+  // ---- protocol v2 action channel (`shepherd act`) ----
 
-  readPrompt(cx, address) {
-    if (this.reading || Date.now() - this.answered < 1500) return;
-    this.reading = true;
-    cx.spawn(async (cx) => {
-      try {
-        const r = await hc(["read", address, "--lines", "0"]);
-        const why = terminals().find((x) => x.address === address)?.report?.msg ?? null;
-        this.prompt = { ...(parsePrompt(r.stdout ?? "") ?? { options: [], context: [] }), screen: r.stdout ?? "",
-          why: typeof why === "string" && why ? why[0].toUpperCase() + why.slice(1) : null };
-      } catch {
-        this.prompt = null;
-      } finally {
-        this.reading = false;
-        cx.notify();
-      }
-    });
+  act(address, args) {
+    const on = machineOf(address);
+    const target = localId(address);
+    return exec("shepherd", ["act", target, ...args], { on, timeout: 8000 })
+      .catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
   }
 
-  keys(cx, address, keys) {
-    this.answered = Date.now();
-    this.prompt = null;
+  respond(cx, address, choice, { id = null, keys = null } = {}) {
+    const args = ["respond", String(choice)];
+    if (id) args.push("--id", id);
+    if (Array.isArray(keys) && keys.length) args.push("--keys", keys.join(","));
     cx.spawn(async (cx) => {
-      const r = await hc(["keys", address, ...keys]).catch((e) => ({ code: 1, stderr: String(e) }));
-      if (r.code !== 0) notify({ title: "Could not answer", body: (r.stderr || r.stdout || "").slice(0, 160), level: "error" });
+      const r = await this.act(address, args);
+      if (r.code === 10) {
+        notify({ title: "Prompt already changed", body: "The agent moved past that request.", level: "warning" });
+      } else if (r.code !== 0) {
+        notify({ title: "Could not answer", body: (r.stderr || r.stdout || "").slice(0, 160), level: "error" });
+      }
       cx.notify();
     });
     cx.notify();
@@ -566,7 +494,7 @@ export default class Chat extends View {
         } else paths.push(f);
       }
       const message = [...paths.map(quote), text].filter(Boolean).join(" ");
-      const r = await hc(["send", address, message]).catch((e) => ({ code: 1, stderr: String(e) }));
+      const r = await this.act(address, ["prompt", message]);
       if (r.code !== 0) item.failed = (r.stderr || r.stdout || "not sent").split("\n")[0].slice(0, 160);
       cx.notify();
     });
@@ -574,7 +502,7 @@ export default class Chat extends View {
   }
 
   stop(cx, address) {
-    cx.spawn(async () => { await hc(["interrupt", address]).catch(() => {}); });
+    cx.spawn(async () => { await this.act(address, ["cancel"]); });
   }
 
   // ---- mode, model, effort ----
@@ -718,37 +646,31 @@ export default class Chat extends View {
       .when(images.length > 0, (el) => el.child(h_flex().pl(4).gap(6).flex_wrap().children(images.map((img, i) => this.thumb(t, `${id}-img-${i}`, img, 360, 240)))));
   }
 
-  promptCard(t, address) {
-    const p = this.prompt;
-    if (!p) return null;
-    const mono = settings().font_family;
-    const keyButton = (id, label, keys) => h_flex().id(id).h(26).px(10).flex_none().items_center().rounded(6).border(1).border_color(t.input ?? t.border)
+  promptCard(t, address, attention) {
+    if (!attention) return null;
+    const choices = Array.isArray(attention.choices) ? attention.choices : [];
+    const keyButton = (id, label, choice, keys = null) => h_flex().id(id).h(26).px(10).flex_none().items_center().rounded(6).border(1).border_color(t.input ?? t.border)
       .text_size(12).text_color(t.foreground).cursor_pointer().hover((s) => s.bg(t.hover))
-      .on_click((_e, cx) => this.keys(cx, address, keys)).child(label);
-    const screenTail = p.screen.split("\n").map((l) => l.trimEnd()).filter((l) => l.trim()).slice(-12).join("\n");
+      .on_click((_e, cx) => this.respond(cx, address, choice, { id: attention.id, keys })).child(label);
     return v_flex().id("prompt").w_full().p(12).gap(8).rounded(12).bg(t.blocked + "12").border(1).border_color(t.blocked + "66")
       .child(h_flex().gap(8).items_center()
         .child(div().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you"))
-        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().text_color(t.foreground).child(p.question ?? p.why ?? "The agent is waiting for you")))
-      .when(p.context.length > 0, (el) => el.child(v_flex().px(10).py(6).rounded(6).bg(t.background).text_size(11.5).font_family(mono).text_color(t.muted)
-        .children(p.context.map((l, i) => div().id(`pc-${i}`).child(l || " ")))))
-      .when(p.options.length > 0, (el) => el.child(v_flex().gap(4).children(p.options.map((o) =>
-        h_flex().id(`po-${o.n}`).min_h(30).px(10).py(4).gap(10).items_center().rounded(7)
-          .border(1).border_color(o.selected ? t.accent : t.border).bg(t.background)
+        .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_medium().text_color(t.foreground).child(attention.prompt || attention.kind || "The agent is waiting for you")))
+      .when(choices.length > 0, (el) => el.child(v_flex().gap(4).children(choices.map((c, i) =>
+        h_flex().id(`po-${c.id}`).min_h(30).px(10).py(4).gap(10).items_center().rounded(7)
+          .border(1).border_color(i === 0 ? t.accent : t.border).bg(t.background)
           .cursor_pointer().hover((s) => s.bg(t.hover).border_color(t.accent))
-          .on_click((_e, cx) => this.keys(cx, address, o.keys))
-          .child(div().size(18).flex_none().rounded(5).bg(t.hover).flex().items_center().justify_center().text_size(11).font_semibold().text_color(t.foreground).child(o.n))
-          .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).child(o.label))))))
-      .when(p.options.length === 0, (el) => el.child(v_flex().px(10).py(6).rounded(6).bg(t.background).text_size(11.5).font_family(mono).text_color(t.muted)
-        .children(screenTail.split("\n").map((l, i) => div().id(`ps-${i}`).child(l || " ")))))
+          .on_click((_e, cx) => this.respond(cx, address, c.id, { id: attention.id, keys: c.keys ?? null }))
+          .child(div().size(18).flex_none().rounded(5).bg(t.hover).flex().items_center().justify_center().text_size(11).font_semibold().text_color(t.foreground).child(String(i + 1)))
+          .child(div().flex_1().min_w(0).text_size(12.5).text_color(t.foreground).child(c.label))))))
       .child(h_flex().gap(6).items_center()
-        .when(p.options.length === 0, (el) => el
-          .child(keyButton("pk-enter", "Enter", ["enter"]))
-          .child(keyButton("pk-up", "↑", ["up"]))
-          .child(keyButton("pk-down", "↓", ["down"])))
-        .child(keyButton("pk-esc", "Esc", ["esc"]))
+        .when(choices.length === 0, (el) => el
+          .child(keyButton("pk-enter", "Enter", "enter", ["enter"]))
+          .child(keyButton("pk-up", "↑", "up", ["up"]))
+          .child(keyButton("pk-down", "↓", "down", ["down"])))
+        .child(keyButton("pk-esc", "Esc", "esc", ["esc"]))
         .child(div().flex_1())
-        .child(div().text_size(10.5).text_color(t.dim).child("Read from the terminal's screen")));
+        .child(div().text_size(10.5).text_color(t.dim).child("Protocol v2 · shepherd act")));
   }
 
   // The / and @ completions, above the message box.
@@ -851,6 +773,10 @@ export default class Chat extends View {
     const blocked = status === "blocked";
     const mono = settings().font_family;
     const terminal = terminals().find((x) => x.address === address);
+    const act = readActivity(terminal);
+    const attention = act?.phase === "blocked" ? act.attention : null;
+    const actText = act && act.phase !== "idle" ? summarizeActivity(act) : null;
+    const isBlocked = blocked || Boolean(attention);
     // Shown again, or for another terminal: the keyboard comes here, once.
     const shown = this.visible() && address ? address : null;
     if (shown !== this.focusedFor && !checking()) {
@@ -894,7 +820,7 @@ export default class Chat extends View {
       }
       if (working) rows.push(this.row("working", h_flex().gap(8).items_center().text_size(12).text_color(t.muted)
         .child(div().text_color(t.working).frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 80))
-        .child(agent?.title && agent.title !== address && !address.endsWith(`/${agent.title}`) ? agent.title : "Working…")));
+        .child(actText || (agent?.title && agent.title !== address && !address.endsWith(`/${agent.title}`) ? agent.title : "Working…"))));
       rows.push(div().id("chat-end").h(8).flex_none());
     }
     if (this.scrollDown) {
@@ -984,7 +910,7 @@ export default class Chat extends View {
       .when(Boolean(s?.error), (el) => el.child(this.row("err", div().text_size(11).text_color(t.blocked).child(`Transcript: ${s.error}`))))
       .when(Boolean(terminal), (el) => el.child(h_flex().id("bottom").w_full().flex_none().justify_center().px(24).pb(16).pt(6)
         .child(v_flex().w_full().max_w(WIDTH).gap(8)
-          .when(blocked && Boolean(this.prompt), (c) => c.child(this.promptCard(t, address)))
+          .when(isBlocked && Boolean(attention), (c) => c.child(this.promptCard(t, address, attention)))
           .when(Boolean(this.menu), (c) => c.child(this.menuPanel(t)))
           .child(composer))));
   }
