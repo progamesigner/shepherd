@@ -19,7 +19,8 @@ Terminal labels travel with each terminal through `herdr-core`. `label(terminal,
 | `shepherd.preview` | Script | `http(s)` URL or `{"platform":"ios","target":"mac"}`. |
 | `shepherd.session` | `shepherd report` | Version 1 session JSON; read with `session(terminal)`. |
 | `shepherd.quota` | `shepherd report` | Version 1 quota JSON (`used` percentages); read with `quota(terminal)`. |
-| `shepherd.handoff` | `shepherd handoff` | `{"from":"t7","title":"...","at":1800000000000}`; read with `handoff(terminal)`. |
+| `shepherd.activity` | `shepherd event emit` / hooks | Version 2 projected activity snapshot; read with `activity(terminal)`. |
+| `shepherd.handoff` | `shepherd act <id> handoff` | `{"from":"t7","title":"...","at":1800000000000}`; read with `handoff(terminal)`. |
 | `shepherd.snooze` | Workspace sidebar | `{"until":ms,"from":"status","at":ms}`; read with `snooze(terminal)`. |
 
 ## Session schema (`shepherd.session`)
@@ -43,6 +44,27 @@ Terminal labels travel with each terminal through `herdr-core`. `label(terminal,
 ## Quota schema (`shepherd.quota`)
 
 Terminal labels store **used** percentages; the app feed `shepherd.quota.accounts` exposes **left** percentages (`100 - used`). [`core/providers.js`](../core/providers.js) normalizes reset timestamps to epoch milliseconds and handles provider-specific window shapes (Claude `five_hour`/`seven_day`/per-model, Codex `primary_window`/`secondary_window`, Copilot `quota_snapshots`, OpenCode Go `rolling`/`weekly`/`monthly`, Antigravity `windows` buckets).
+
+## Activity schema (`shepherd.activity`)
+
+Materialized by [`core/activity.js`](../core/activity.js) from the per-terminal rolling NDJSON event log (`$XDG_CACHE_HOME/shepherd/events/<scope>-<terminal>.ndjson`). Shared by Shepherd, Raven's Rest, and Maestro without modifying `herdr-core`. Consumers send structured responses, prompts, cancellations, and handoffs back through `shepherd act <terminal> respond|prompt|cancel|handoff` (with `--id <request_id>` stale-attention guards).
+
+```json
+{
+  "v": 2,
+  "phase": "working",
+  "turn": 3,
+  "tool": { "id": "u1", "kind": "edit", "name": "Edit", "summary": "core/protocol.js", "path": "core/protocol.js", "at": 1800000000000 },
+  "attention": null,
+  "last_error": null,
+  "streak": 0,
+  "touched": ["core/protocol.js"],
+  "checks": [{ "name": "node --test", "ok": true, "summary": "35 pass", "at": 1800000000000 }],
+  "caps": { "respond_attention": "pty_keys", "send_prompt": "pty", "cancel_turn": "pty" },
+  "seq": 14,
+  "at": 1800000000000
+}
+```
 
 ## App feeds (`herdr.shared`)
 

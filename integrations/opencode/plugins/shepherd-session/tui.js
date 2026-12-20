@@ -3,10 +3,55 @@ import { spawn } from "node:child_process";
 
 const EVERY = 2000;
 
+function send(args, input) {
+  try {
+    const child = spawn("shepherd", args, { stdio: ["pipe", "ignore", "ignore"], detached: true });
+    child.on("error", () => {});
+    child.stdin.end(input);
+    child.unref();
+  } catch {}
+}
+
 async function setup(api) {
   if (!process.env.HC_TERMINAL_ID) return;
   const models = new Map();
-  let reported, loading;
+  let reported, loading, started, lastActivity;
+
+  function syncActivity(id, messages) {
+    const last = messages.at(-1);
+    const parts = Array.isArray(last?.parts) ? last.parts : [];
+    const runningTool = parts.findLast(p => p?.type === "tool" && (p.state?.status === "running" || p.state?.status === "pending"));
+    const status = api.data.session.status?.(id);
+    const sig = runningTool
+      ? `tool:${runningTool.callID || runningTool.id || ""}:${runningTool.tool || ""}`
+      : status?.type === "busy" ? `busy:${last?.id || ""}`
+      : status?.type === "error" ? `error:${status.message || ""}`
+      : "idle";
+    if (sig === lastActivity) return;
+    lastActivity = sig;
+
+    const events = [];
+    if (!started) {
+      started = true;
+      events.push({ type: "session.started", source: "opencode", agent: "opencode" });
+    }
+    if (runningTool) {
+      events.push({
+        type: "tool.started",
+        source: "opencode",
+        id: runningTool.callID || runningTool.id || null,
+        name: runningTool.tool || "tool",
+        input: runningTool.state?.input ?? {},
+      });
+    } else if (status?.type === "busy") {
+      events.push({ type: "turn.started", source: "opencode" });
+    } else if (status?.type === "error") {
+      events.push({ type: "turn.completed", source: "opencode", reason: "error", summary: status.message || null });
+    } else {
+      events.push({ type: "turn.completed", source: "opencode", reason: "done" });
+    }
+    send(["event", "emit"], events.map(e => JSON.stringify(e)).join("\n") + "\n");
+  }
 
   async function load() {
     try {
@@ -24,7 +69,9 @@ async function setup(api) {
   function tick() {
     const id = shown();
     if (!id) return;
-    const step = [...(api.data.session.message.list(id) ?? [])].reverse().find(m => m?.type === "assistant" && m.tokens);
+    const messages = api.data.session.message.list(id) ?? [];
+    try { syncActivity(id, messages); } catch {}
+    const step = messages.findLast(m => m?.type === "assistant" && m.tokens);
     if (!step?.model?.id) return;
     const key = `${step.model.providerID}/${step.model.id}`;
     const info = models.get(key);
@@ -46,12 +93,7 @@ async function setup(api) {
     });
     if (line === reported) return;
     reported = line;
-    try {
-      const child = spawn("shepherd", ["report"], { stdio: ["pipe", "ignore", "ignore"], detached: true });
-      child.on("error", () => {});
-      child.stdin.end(line);
-      child.unref();
-    } catch {}
+    send(["report"], line);
   }
 
   await load();

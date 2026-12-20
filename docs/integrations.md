@@ -59,6 +59,16 @@ env_vars = ["HC_TERMINAL_ID", "HC_SCOPE", "HC_TERMINAL_SOCKET", "XDG_CACHE_HOME"
 
 Add `"--mode", "auto"` to `args` to hide the footer inside `herdr-core` and show a compact footer outside it. `silent` and `compact` skip Git queries while preserving session reporting.
 
+### Activity hooks (Protocol v2)
+
+All five harnesses can emit canonical activity events (`shepherd.activity` label + rolling NDJSON log) without modifying `herdr-core`:
+
+- **Claude Code**: wire `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Notification`, `Stop`, and `SessionEnd` in `~/.claude/settings.json` to `shepherd hook claude <EVENT>`.
+- **Antigravity CLI**: wire `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, and `Stop` in `~/.gemini/config/hooks.json` to `shepherd hook antigravity <EVENT>` (always emits `{}` on stdout for strict protojson parsing).
+- **Codex**: wire `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `PermissionRequest`, `Stop`, `SessionEnd` in `~/.codex/hooks.json` (or `notify`) to `shepherd hook codex <EVENT>`.
+- **Copilot CLI**: handled automatically by `~/.copilot/hooks/shepherd-status.json` installed via `install.sh --cli-only`.
+- **OpenCode**: handled automatically by `~/.config/opencode/plugins/shepherd-session/tui.js` (and `shepherd hook opencode <EVENT>` for server event plugins).
+
 ### Quota probes (`shepherd usage`)
 
 When a terminal label is absent or stale, `shepherd-workspace` runs `shepherd usage <provider>` on the machine holding the login (Claude, Codex, Copilot, OpenCode). Antigravity reports quota directly through `shepherd report` and its local language server.
@@ -70,7 +80,8 @@ When a terminal label is absent or stale, `shepherd-workspace` runs `shepherd us
 | `shepherd report` | Reads status line JSON from stdin and updates `shepherd.session` / `shepherd.quota` labels (5-minute dedup). |
 | `shepherd statusline claude\|copilot\|antigravity [--mode ...]` | Forwards input to `report` inside `hc` and renders the chosen footer mode. |
 | `shepherd statusline codex [--mode silent\|compact\|full\|auto]` | Serves Codex's status line over stdio MCP. |
-| `shepherd hook copilot EVENT` | Emits OSC 7501 status updates and runs the cancel watcher for Copilot CLI. |
-| `shepherd handoff ID TITLE` | Writes a `shepherd.handoff` receipt onto another terminal in the same core. |
+| `shepherd hook claude\|copilot\|antigravity\|codex\|opencode EVENT` | Translates native harness hooks into canonical v2 events (`copilot` also emits OSC 7501). |
+| `shepherd event emit\|list\|state ...` | Appends or reads per-terminal canonical v2 NDJSON events and `shepherd.activity` state. |
+| `shepherd act <terminal> respond\|prompt\|cancel\|handoff ...` | Executes a structured action (`hc keys` / `hc send` / `hc interrupt` / `shepherd.handoff`). |
 | `shepherd usage claude\|codex\|copilot\|opencode` | Reads local credentials and queries the provider usage endpoint as JSON. |
 | `shepherd open overview\|swarm` | Sends `shepherd-workspace.overview` or `shepherd-workspace.swarm` to Herdr App. |
