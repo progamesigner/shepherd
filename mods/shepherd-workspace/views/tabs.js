@@ -6,6 +6,7 @@ import { isChatAgent } from "../../../core/providers.js";
 import { liveTabLabel } from "../../../core/naming.js";
 import { screens, installed, openScreen } from "../../../core/screens.js";
 import { WARN_AT, header, meter, contextCard, folder, prPill } from "../../../core/card.js";
+import { summarizeActivity } from "../../../core/activity.js";
 import { panelItems } from "../state/panels.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "../state/sidebar.js";
 import * as host from "herdr";
@@ -45,13 +46,25 @@ function gitChip(t, pane, space) {
       .child(div().size(6).rounded(3).bg(t.ansi3)).child(div().child(String(dirty)))));
 }
 
-function quota(t, { ctx: used, session, acct, tight, name, id }) {
+function quota(t, { ctx: used, session, activity: act, acct, tight, name, id }) {
   return HoverCard.new("tab-quota").anchor("top_right").open_delay(250)
     .trigger(h_flex().id("tab-quota-t").flex_none().h(18).px(6).gap(6).items_center().rounded(5)
       .border_1().border_color(t.border).text_size(11).text_color(used >= WARN_AT ? t.ansi1 : t.muted)
       .when(used !== null, el => el.child(meter(t, used, 28)).child((used >= WARN_AT ? "⚠ " : "") + used + "%"))
       .children(tight.map(w => div().text_color(w.left < 20 ? t.ansi1 : t.foreground).child(w.label + " ⚠ " + w.left + "% left"))))
-    .content(contextCard(t, name, id, session, acct, Date.now()));
+    .content(contextCard(t, name, id, session, acct, Date.now(), act));
+}
+
+function activityChip(t, act) {
+  if (!act || act.phase === "idle") return null;
+  const text = summarizeActivity(act);
+  if (!text) return null;
+  const color = act.phase === "blocked" ? t.blocked : act.phase === "error" ? t.ansi1 : t.muted;
+  const bg = act.phase === "blocked" ? t.blocked + "22" : act.phase === "error" ? t.ansi1 + "22" : t.hover;
+  return h_flex().id("tab-activity").flex_none().max_w(280).h(22).px(8).gap(5).items_center().rounded(11)
+    .bg(bg).text_size(11.5).text_color(color).tooltip(text)
+    .child(div().min_w(0).truncate().child(text))
+    .when(act.streak >= 2, el => el.child(div().flex_none().font_semibold().text_color(t.ansi1).child(`⚠ ${act.streak}`)));
 }
 
 function shownPanel(panel, body) {
@@ -387,6 +400,7 @@ export default class Tabs extends View {
       .child(picker())
       .when(Boolean(lonePane?.branch), el => el.child(gitChip(t, lonePane, space)))
       .when(Boolean(lone?.pr), el => el.child(prPill(t, "tab-pr", lone.pr)))
+      .when(Boolean(lone?.activity && lone.activity.phase !== "idle"), el => el.child(activityChip(t, lone.activity)))
       .child(h_flex().flex_1().min_w(0).justify_center().text_size(11.5).text_color(t.dim)
         .when(Boolean(lonePane?.cwd) && !compact, el => el.child(div().id("tab-cwd").min_w(0).truncate()
           .tooltip(lonePane.cwd).child(this.cwdLabel(lonePane.cwd, space?.machine, cx)))))

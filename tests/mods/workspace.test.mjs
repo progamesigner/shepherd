@@ -79,7 +79,17 @@ const cx = {
 test("ShepherdWorkspace dispatches brand, agents, quota, tabs, pane, and menu views", () => {
   currentSpaces = [{ id: "s1", name: "Shepherd", active: true, tabs: [{ id: "tb1", name: "work", active: true }] }];
   currentPanes = [{ pane: "p1", tab: "tb1", terminal: "t1", cwd: "/home/user/shepherd", focused: true, program: { name: "Claude Code", key: "claude", agent: true } }];
-  currentTerminals = [{ address: "t1", state: "live", status: "working", labels: { "shepherd.session": JSON.stringify({ model: "Claude Opus", ctx: 40 }) } }];
+  currentTerminals = [{
+    address: "t1", state: "live", status: "working",
+    labels: {
+      "shepherd.session": JSON.stringify({ model: "Claude Opus", ctx: 40 }),
+      "shepherd.activity": JSON.stringify({
+        v: 2, phase: "working", turn: 1,
+        tool: { id: "u1", kind: "edit", name: "Edit", summary: "core/protocol.js", path: "core/protocol.js", at: 1000 },
+        attention: null, last_error: null, streak: 2, touched: ["core/protocol.js"], checks: [], caps: null, seq: 3, at: 1000,
+      }),
+    },
+  }];
   currentAgents = [{ address: "t1", pane: "p1", tab: "tb1", status: "working", focused: true, program: { name: "Claude Code", key: "claude", agent: true } }];
   currentLayout = {
     id: "root",

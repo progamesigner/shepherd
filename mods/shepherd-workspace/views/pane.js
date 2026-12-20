@@ -2,6 +2,7 @@
 
 import { icon } from "../../../core/ui.js";
 import { WARN_AT, header, meter, contextCard, folder, cap, prPill } from "../../../core/card.js";
+import { summarizeActivity } from "../../../core/activity.js";
 import { paneHeaderName } from "../../../core/naming.js";
 import { localId } from "../../../core/platform.js";
 import { View, div, svg } from "gpui-kit";
@@ -61,7 +62,8 @@ export default class Pane extends View {
     const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
     const st = p.status;
     const pane = p.pane;
-    const { session, acct, tight, ctx: used, pr } = header(p, term);
+    const { session, activity: act, acct, tight, ctx: used, pr } = header(p, term);
+    const actText = act && act.phase !== "idle" ? summarizeActivity(act) : null;
     const now = Date.now();
     const facts = [
       session?.model,
@@ -98,9 +100,13 @@ export default class Pane extends View {
           .text_size(11).text_color(used >= WARN_AT ? t.ansi1 : t.muted)
           .when(used !== null, el => el.child(meter(t, used, 28)).child(`${used >= WARN_AT ? "⚠ " : ""}${used}%`))
           .children(tight.map(w => div().text_color(w.left < 20 ? t.ansi1 : t.foreground).child(`${w.label} ⚠ ${w.left}% left`))))
-        .content(contextCard(t, name, id ?? "", session, acct, now))))
+        .content(contextCard(t, name, id ?? "", session, acct, now, act))))
+      .when(Boolean(actText), el => el.child(div().flex_none().truncate().max_w(220).text_size(11.5)
+        .text_color(act.phase === "blocked" ? t.blocked : act.phase === "error" ? t.ansi1 : t.muted)
+        .tooltip(actText).child(actText)))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))
-      .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
+      .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked)
+        .when(Boolean(actText), s => s.tooltip(actText)).child("Needs you")))
       .when(st === "done", el => el.child(div().size(7).flex_none().rounded(4).bg(t.done)))
       .when(this.hovered, el => el
         .child(this.button(t, `ph-r-${pane}`, "split-right", "pane.split", { direction: "right", pane }))

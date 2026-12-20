@@ -1,7 +1,8 @@
 // Workspace sidebar list: spaces, agents, plain terminals, sub-agent trees, snooze, and drag reordering.
 
 import { findNode, icon } from "../../../core/ui.js";
-import { LABELS, SHARED, oneLine, snooze as snoozeOf } from "../../../core/protocol.js";
+import { LABELS, SHARED, oneLine, snooze as snoozeOf, activity as readActivity } from "../../../core/protocol.js";
+import { summarizeActivity } from "../../../core/activity.js";
 import { folder, openWithHost } from "../../../core/platform.js";
 import { stripGlyph, tabLabel, terminalTitle, paneLabel } from "../../../core/naming.js";
 import { journal } from "../../../core/journal.js";
@@ -537,10 +538,13 @@ export default class Agents extends View {
       const named = Boolean(tab?.name) && !grouped;
       const lead = named || !title ? firstLine : title;
       const other = lead === firstLine ? title : firstLine;
+      const act = readActivity(terminal);
+      const actText = act && act.phase !== "idle" ? summarizeActivity(act) : null;
+      const tip = [actText, act?.streak > 0 ? `${act.streak} failures in a row` : null, other].filter(Boolean).join(" · ");
       const badge = badgeFor(terminal, ctx.gitFor(pane), spaceGit);
       const hovered = this.hovered === hk;
       const forced = subs.some(s => kidStatus(s.t, this.listed) === "blocked");
-      return this.paneRow(t, ctx, { id: `ag-${hk}`, key: hk, pane: a.pane, tab: a.tab, terminal: a.address, grouped, tooltip: other, focused: a.focused })
+      return this.paneRow(t, ctx, { id: `ag-${hk}`, key: hk, pane: a.pane, tab: a.tab, terminal: a.address, grouped, tooltip: tip, focused: a.focused })
         .when(Boolean(pic), el => el.child(div().id(`agent-fold-${hk}`).size(16).flex_none()
           .when(subs.length > 0 && !forced, el => el.on_click((_e, cx) => {
             cx.stop_propagation(); setHelpersFolded(a.address, !helpersFolded(a.address)); cx.notify();
@@ -548,6 +552,9 @@ export default class Agents extends View {
         .child(h_flex().flex_1().min_w(0).gap(5).items_center()
           .child(div().flex_1().min_w(0).truncate().text_color(idle || snooze ? t.muted : t.foreground)
             .child(snooze ? `${until(snooze.until, now)} · ${lead}` : lead))
+          .when(act?.streak >= 2, el => el.child(div().flex_none().px(4).h(15).flex().items_center().rounded(4)
+            .bg(t.ansi1 + "24").text_size(10).font_semibold().text_color(t.ansi1)
+            .tooltip(`${act.streak} failures in a row`).child(`⚠ ${act.streak}`)))
           .when(Boolean(badge), el => el.child(this.badgePill(t, `badge-${hk}`, badge))))
         .when(subs.length > 0, el => el.child(fold(a, subs)))
         .when(hovered, el => el.child(div().absolute().right(6).top(0).bottom(0).flex().items_center()

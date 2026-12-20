@@ -1,7 +1,8 @@
 // Agent context meter, hover card, and PR pill shared by pane headers and the tab bar.
 
 import { inTime } from "./ui.js";
-import { accounts, accountFor, session as readSession, safeURL } from "./protocol.js";
+import { accounts, accountFor, session as readSession, activity as readActivity, safeURL } from "./protocol.js";
+import { summarizeActivity } from "./activity.js";
 import { cap, modelName } from "./providers.js";
 import { folder as shortenFolder, openWithHost } from "./platform.js";
 import { div } from "gpui-kit";
@@ -15,11 +16,12 @@ const tokens = n => (n >= 1e6 ? `${+(n / 1e6).toFixed(n % 1e6 ? 1 : 0)}M` : n >=
 export function header(pane, terminal) {
   const agent = pane.program?.agent;
   const session = agent ? readSession(terminal) : null;
+  const activity = agent ? readActivity(terminal) : null;
   const acct = agent ? accountFor(accounts(shared), pane.terminal) : null;
   const tight = (acct?.windows ?? []).slice(0, 2).filter(w => Number.isFinite(w.left) && 100 - w.left >= QUOTA_AT);
   const ctx = Number.isFinite(session?.ctx) ? session.ctx : null;
   const pr = typeof session?.pr?.n === "number" ? session.pr : null;
-  return { session, acct, tight, ctx, pr };
+  return { session, activity, acct, tight, ctx, pr };
 }
 
 export function meter(t, used, w) {
@@ -28,11 +30,13 @@ export function meter(t, used, w) {
     .child(div().h_full().w(`${Math.min(100, used)}%`).rounded(2).bg(color));
 }
 
-export function contextCard(t, name, id, session, acct, now) {
+export function contextCard(t, name, id, session, acct, now, act = null) {
   const used = typeof session?.ctx === "number" ? session.ctx : null;
   const size = session?.size, held = session?.tokens;
   const span = held && used > 0 ? Math.round((held * 100) / used) : null;
   const compact = span && size && span < size * 0.95 ? span : null;
+  const actSummary = act && act.phase !== "idle" ? summarizeActivity(act) : null;
+  const touchedCount = Array.isArray(act?.touched) ? act.touched.length : 0;
   const row = (k, v, note) => h_flex().gap(10).text_size(11.5)
     .child(div().w(64).flex_none().text_color(t.dim).child(k))
     .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(v))
@@ -52,6 +56,9 @@ export function contextCard(t, name, id, session, acct, now) {
     .when(Boolean(session?.model || session?.model_id), el => el.child(row("Model", modelName(session), size ? `${tokens(size)} context` : null)))
     .when(Boolean(session?.effort), el => el.child(row("Thinking", `${cap(session.effort)}${session.fast ? " · ⚡ Fast" : ""}`)))
     .when(typeof session?.cache === "number", el => el.child(row("Cache hit", `${session.cache}%`)))
+    .when(Boolean(actSummary), el => el.child(row("Activity", actSummary)))
+    .when(act?.streak > 0, el => el.child(row("Failures", `${act.streak} in a row`)))
+    .when(touchedCount > 0, el => el.child(row("Touched", `${touchedCount} ${touchedCount === 1 ? "file" : "files"}`)))
     .when(windows.length > 0, el => el.when(used !== null, el => el.child(div().h(1).bg(t.border)))
       .child(h_flex().text_size(11.5).font_semibold().child("Limits").child(div().flex_1())
         .child(div().font_normal().text_color(t.dim).child(acct.name ?? "")))
