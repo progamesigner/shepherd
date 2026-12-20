@@ -44,3 +44,15 @@ Existing files replaced during installation are backed up with a `.bak` suffix. 
 | Extending Shepherd with panels, screens, or standalone mods | [docs/extending.md](docs/extending.md) |
 | Daily workspace workflows and live preview configuration | [docs/workspace.md](docs/workspace.md) |
 | Tests and performance benchmarks | [docs/benchmarks.md](docs/benchmarks.md) |
+
+## Releases
+
+Set the product version in `VERSION` (without the `v` prefix), then merge the change to `main`.
+Checks test and package pull requests and pushes to `main`. After the same commit
+has passed the `main` push checks, push its matching `v<version>` tag to create a
+GitHub Release automatically. Deleted tags and commits without successful `main`
+checks cannot release. Prerelease versions create prereleases.
+
+Release reruns compare published assets with the rebuilt package and fail if they
+differ. Draft assets can be replaced before publication. Packages are attached to
+GitHub Releases; this workflow does not publish to external package registries.
