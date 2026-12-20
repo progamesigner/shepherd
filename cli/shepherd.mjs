@@ -1,25 +1,24 @@
 #!/usr/bin/env node
 // Unified Shepherd CLI entrypoint (Node.js ESM, zero external dependencies).
 
-import { spawnSync } from "node:child_process";
-import { runReport } from "./report.mjs";
-import { runStatusline } from "./statusline.mjs";
-import { runCodexMcp } from "./codex-mcp.mjs";
-import { runCopilotHook } from "./copilot-hook.mjs";
-import { runHandoff } from "./handoff.mjs";
-import { runUsageProbe } from "./usage-probe.mjs";
-
-const USAGE = `Usage: shepherd report                  Read status line JSON from stdin
-       shepherd statusline codex [--mode silent|compact|full|auto]
+const USAGE = `Usage: shepherd statusline codex [--mode silent|compact|full|auto]
                                         Serve Codex's footer (default: full)
        shepherd statusline claude|copilot|antigravity [--mode auto|silent|compact|full]
                                         Read JSON and draw a status line (Claude also: cache)
-       shepherd hook copilot EVENT      Report a Copilot hook event
-       shepherd handoff ID TITLE        Record a delivery on another terminal
+       shepherd report                  Read status line JSON from stdin
        shepherd usage claude|codex|copilot|opencode
                                         Query signed-in provider usage as JSON
+       shepherd hook claude|copilot|antigravity|codex|opencode EVENT
+                                        Report a harness hook event
+       shepherd event emit|list|state ...
+                                        Write or read canonical v2 activity events
+       shepherd act <id> respond|prompt|cancel|handoff ...
+                                        Send a structured action to a terminal
        shepherd open overview|swarm     Open Overview or toggle the Maestro sidebar
 `;
+
+const HOOK_HARNESSES = new Set(["claude", "antigravity", "codex", "opencode"]);
+const STATUSLINE_AGENTS = new Set(["claude", "copilot", "antigravity"]);
 
 async function main(argv) {
   const [cmd, sub, ...rest] = argv;
@@ -27,27 +26,30 @@ async function main(argv) {
     process.stdout.write(USAGE);
     return 0;
   }
-  if (cmd === "open") {
-    if ((sub === "overview" || sub === "swarm") && rest.length === 0) {
-      const r = spawnSync("herdr-app", ["do", `shepherd-workspace.${sub}`], { stdio: "inherit" });
-      return r.status ?? (r.error ? 1 : 0);
-    }
-    process.stderr.write(USAGE);
-    return 2;
-  }
-  if (cmd === "report") return runReport(argv.slice(1));
-  if (cmd === "handoff") return runHandoff(argv.slice(1));
-  if (cmd === "usage") return runUsageProbe(argv.slice(1));
-  if (cmd === "statusline") {
-    if (sub === "codex") return runCodexMcp(rest);
-    if (sub === "claude" || sub === "copilot" || sub === "antigravity") return runStatusline(sub, rest);
-    process.stderr.write(USAGE);
-    return 2;
-  }
-  if (cmd === "hook") {
-    if (sub === "copilot") return runCopilotHook(rest);
-    process.stderr.write(USAGE);
-    return 2;
+  switch (cmd) {
+    case "open":
+      if ((sub === "overview" || sub === "swarm") && rest.length === 0) {
+        const { spawnSync } = await import("node:child_process");
+        const r = spawnSync("herdr-app", ["do", `shepherd-workspace.${sub}`], { stdio: "inherit" });
+        return r.status ?? (r.error ? 1 : 0);
+      }
+      break;
+    case "report":
+      return (await import("./report.mjs")).runReport(argv.slice(1));
+    case "event":
+      return (await import("./emit.mjs")).runEvent(argv.slice(1));
+    case "act":
+      return (await import("./act.mjs")).runAct(argv.slice(1));
+    case "usage":
+      return (await import("./usage-probe.mjs")).runUsageProbe(argv.slice(1));
+    case "statusline":
+      if (sub === "codex") return (await import("./codex-mcp.mjs")).runCodexMcp(rest);
+      if (STATUSLINE_AGENTS.has(sub)) return (await import("./statusline.mjs")).runStatusline(sub, rest);
+      break;
+    case "hook":
+      if (sub === "copilot") return (await import("./copilot-hook.mjs")).runCopilotHook(rest);
+      if (HOOK_HARNESSES.has(sub)) return (await import("./hooks.mjs")).runHarnessHook(sub, rest);
+      break;
   }
   process.stderr.write(USAGE);
   return 2;

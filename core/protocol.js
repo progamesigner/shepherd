@@ -4,6 +4,7 @@
 export const LABELS = {
   session: "shepherd.session",
   quota: "shepherd.quota",
+  activity: "shepherd.activity",
   handoff: "shepherd.handoff",
   snooze: "shepherd.snooze",
   tabName: "shepherd.tab-name",
@@ -38,6 +39,7 @@ export const SHARED = {
 export const keys = {
   session: LABELS.session,
   quota: LABELS.quota,
+  activity: LABELS.activity,
   handoff: LABELS.handoff,
   accounts: SHARED.accounts,
   events: SHARED.events,
@@ -59,6 +61,7 @@ export function label(terminal, key) {
 
 export const session = terminal => label(terminal, LABELS.session);
 export const quota = terminal => label(terminal, LABELS.quota);
+export const activity = terminal => label(terminal, LABELS.activity);
 export const handoff = terminal => label(terminal, LABELS.handoff);
 
 export function snooze(terminal) {
@@ -82,12 +85,19 @@ export function events(shared) {
 
 export const spaceGit = (shared, id) => shared?.(SHARED.spacesGit)?.[id] ?? null;
 
+const NEEDS_CLEAN = /[\u0000-\u001f\u007f]|^\s|\s$|[^\S ]|  /;
+
 // One line, no control characters, up to `max` code points.
 export function oneLine(value, max = 80) {
-  if (typeof value !== "string") return "";
-  return [...value.replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim()]
-    .slice(0, max)
-    .join("");
+  if (typeof value !== "string" || !value) return "";
+  const s = NEEDS_CLEAN.test(value) ? value.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim() : value;
+  if (s.length <= max) return s;
+  let i = 0;
+  for (let n = 0; i < s.length && n < max; n++) {
+    const c = s.charCodeAt(i);
+    i += c >= 0xd800 && c <= 0xdbff && i + 1 < s.length ? 2 : 1;
+  }
+  return s.slice(0, i);
 }
 
 export function safeURL(value) {
