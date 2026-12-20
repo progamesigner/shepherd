@@ -19,6 +19,8 @@ test("normalizeTool maps heterogeneous agent tool names and inputs to canonical 
     ["Bash", { command: "git status" }, "exec", null, "git status", false],
     ["replace_file_content", { TargetFile: "core/protocol.js" }, "edit", "core/protocol.js", "core/protocol.js", true],
     ["str_replace_editor", { path: "cli/emit.mjs" }, "edit", "cli/emit.mjs", "cli/emit.mjs", true],
+    ["edit_file", { Path: "/repo/core/activity.js" }, "edit", "/repo/core/activity.js", "/repo/core/activity.js", true],
+    ["read_file", { Path: "/repo/VERSION" }, "read", "/repo/VERSION", "/repo/VERSION", false],
     ["view_file", { AbsolutePath: "/repo/README.md" }, "read", "/repo/README.md", "/repo/README.md", false],
     ["grep_search", { Query: "LABELS" }, "search", null, "LABELS", false],
     ["invoke_subagent", { description: "Audit core" }, "delegate", null, "Audit core", false],

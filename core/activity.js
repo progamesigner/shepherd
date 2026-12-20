@@ -22,7 +22,7 @@ for (const [kind, names] of Object.entries({
   exec: ["bash", "shell", "run_command", "exec_command", "run_shell_command", "powershell", "terminal"],
   read: ["read", "view", "read_file", "view_file"],
   edit: [
-    "edit", "multiedit", "str_replace", "str_replace_editor", "replace_file_content",
+    "edit", "edit_file", "multiedit", "str_replace", "str_replace_editor", "replace_file_content",
     "replace", "patch", "apply_patch", "write", "create", "write_file", "write_to_file", "notebookedit",
   ],
   search: ["grep", "grep_search", "rg", "glob", "find_by_name"],
@@ -35,7 +35,7 @@ const TOOL_VERBS = {
   search: "Searching", web: "Fetching", delegate: "Delegating",
 };
 
-const PATH_KEYS = ["file_path", "path", "filePath", "AbsolutePath", "TargetFile", "filename", "notebook_path"];
+const PATH_KEYS = ["file_path", "path", "Path", "filePath", "AbsolutePath", "TargetFile", "filename", "notebook_path"];
 const CMD_KEYS = ["command", "CommandLine", "cmd"];
 const DESC_KEYS = ["description", "toolSummary", "intention"];
 const QUERY_KEYS = ["pattern", "query", "Query", "url", "Url"];

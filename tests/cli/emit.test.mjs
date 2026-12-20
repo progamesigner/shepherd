@@ -60,6 +60,13 @@ test("shepherd event emit writes rolling NDJSON and projects shepherd.activity l
 
     const stateOut = JSON.parse(h.run(["event", "state"]));
     assert.deepEqual(stateOut, state);
+
+    // Cross-terminal reads with a different HC_SCOPE still find the same terminal log.
+    const crossState = JSON.parse(execFileSync(process.execPath, [CLI, "event", "state", "--terminal", "t42"], {
+      env: { ...h.env, HC_TERMINAL_ID: "t99", HC_SCOPE: "other-terminal-scope" },
+      encoding: "utf8",
+    }));
+    assert.deepEqual(crossState, state);
   } finally {
     h.cleanup();
   }
@@ -105,16 +112,19 @@ test("shepherd hook claude translates native hook events into canonical activity
   }
 });
 
-test("shepherd hook copilot emits canonical activity state even without a TTY", () => {
+test("shepherd hook copilot emits canonical activity state for camelCase and PascalCase events", () => {
   const h = makeHarness();
   try {
-    h.run(["hook", "copilot", "PreToolUse"], JSON.stringify({
+    h.run(["hook", "copilot", "sessionStart"], "{}");
+    h.run(["hook", "copilot", "userPromptSubmitted"], JSON.stringify({ prompt: "Check VERSION" }));
+    h.run(["hook", "copilot", "preToolUse"], JSON.stringify({
       toolUseId: "cp_1",
       toolName: "edit",
       toolArgs: { path: "README.md" },
     }));
     const state = h.lastActivityLabel();
     assert.equal(state.phase, "working");
+    assert.equal(state.turn, 1);
     assert.equal(state.tool.kind, "edit");
     assert.equal(state.tool.path, "README.md");
 
@@ -122,6 +132,8 @@ test("shepherd hook copilot emits canonical activity state even without a TTY", 
     const blocked = h.lastActivityLabel();
     assert.equal(blocked.phase, "blocked");
     assert.equal(blocked.attention.prompt, "Allow bash?");
+    h.run(["hook", "copilot", "agentStop"], "{}");
+    assert.equal(h.lastActivityLabel().phase, "idle");
     // Watcher was removed: copilot hook never calls hc read or hc get.
     assert.equal(h.readHcCalls().some(c => c[0] === "read" || c[0] === "get"), false);
   } finally {

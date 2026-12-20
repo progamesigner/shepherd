@@ -19,7 +19,8 @@ export function readStdin() {
 export function eventPaths(env = process.env, terminalId = env.HC_TERMINAL_ID) {
   const base = env.XDG_CACHE_HOME || path.join(env.HOME || os.homedir(), ".cache");
   const dir = path.join(base, "shepherd", "events");
-  const key = `${env.HC_SCOPE || "default"}-${terminalId || "local"}`.replace(/[^A-Za-z0-9_.-]/g, "_");
+  // HC_SCOPE is per-terminal in herdr-core; key by HC_SESSION so cross-terminal reads match.
+  const key = `${env.HC_SESSION || "default"}-${terminalId || "local"}`.replace(/[^A-Za-z0-9_.-]/g, "_");
   return { dir, logFile: path.join(dir, `${key}.ndjson`), stateFile: path.join(dir, `${key}.state.json`) };
 }
 

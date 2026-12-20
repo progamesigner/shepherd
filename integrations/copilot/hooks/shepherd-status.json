@@ -1,31 +1,31 @@
 {
   "version": 1,
   "hooks": {
-    "SessionStart": [
+    "sessionStart": [
       {
         "type": "command",
-        "command": "${HOME}/.local/bin/shepherd hook copilot SessionStart",
+        "command": "${HOME}/.local/bin/shepherd hook copilot sessionStart",
         "timeoutSec": 5
       }
     ],
-    "UserPromptSubmit": [
+    "userPromptSubmitted": [
       {
         "type": "command",
-        "command": "${HOME}/.local/bin/shepherd hook copilot UserPromptSubmit",
+        "command": "${HOME}/.local/bin/shepherd hook copilot userPromptSubmitted",
         "timeoutSec": 5
       }
     ],
-    "PreToolUse": [
+    "preToolUse": [
       {
         "type": "command",
-        "command": "${HOME}/.local/bin/shepherd hook copilot PreToolUse",
+        "command": "${HOME}/.local/bin/shepherd hook copilot preToolUse",
         "timeoutSec": 5
       }
     ],
-    "PostToolUse": [
+    "postToolUse": [
       {
         "type": "command",
-        "command": "${HOME}/.local/bin/shepherd hook copilot PostToolUse",
+        "command": "${HOME}/.local/bin/shepherd hook copilot postToolUse",
         "timeoutSec": 5
       }
     ],
@@ -36,31 +36,24 @@
         "timeoutSec": 5
       }
     ],
-    "Stop": [
+    "agentStop": [
       {
         "type": "command",
-        "command": "${HOME}/.local/bin/shepherd hook copilot Stop",
+        "command": "${HOME}/.local/bin/shepherd hook copilot agentStop",
         "timeoutSec": 5
       }
     ],
-    "SessionEnd": [
+    "errorOccurred": [
       {
         "type": "command",
-        "command": "${HOME}/.local/bin/shepherd hook copilot SessionEnd",
+        "command": "${HOME}/.local/bin/shepherd hook copilot errorOccurred",
         "timeoutSec": 5
       }
     ],
-    "postToolUseFailure": [
+    "sessionEnd": [
       {
         "type": "command",
-        "command": "${HOME}/.local/bin/shepherd hook copilot postToolUseFailure",
-        "timeoutSec": 5
-      }
-    ],
-    "Notification": [
-      {
-        "type": "command",
-        "command": "${HOME}/.local/bin/shepherd hook copilot Notification",
+        "command": "${HOME}/.local/bin/shepherd hook copilot sessionEnd",
         "timeoutSec": 5
       }
     ]

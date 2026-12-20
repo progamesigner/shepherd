@@ -41,8 +41,18 @@ function writeOscStatus(state, tty) {
   try { fs.writeFileSync(tty, `\x1b]7501;${record}\x1b\\`); } catch {}
 }
 
+const COPILOT_EVENT_ALIAS = {
+  sessionStart: "SessionStart",
+  sessionEnd: "SessionEnd",
+  userPromptSubmitted: "UserPromptSubmit",
+  preToolUse: "PreToolUse",
+  postToolUse: "PostToolUse",
+  agentStop: "Stop",
+  errorOccurred: "postToolUseFailure",
+};
+
 export function translateCopilotHook(event, data = {}) {
-  return translateStandardHook("copilot", event, data, { omitPermId: true, simpleStop: true });
+  return translateStandardHook("copilot", COPILOT_EVENT_ALIAS[event] ?? event, data, { omitPermId: true, simpleStop: true });
 }
 
 export async function runCopilotHook(args, env = process.env) {
