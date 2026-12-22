@@ -76,3 +76,48 @@ test("Claude account retains organization and seat separately from tier and dedu
     assert.equal(r.readCalls().length, 1);
   } finally { r.cleanup(); }
 });
+
+test("quota time follows the last API response, not status line redraws", () => {
+  const payload = (clock, rate, used = 25) => JSON.stringify({
+    model: { display_name: "Claude" }, context_window: { used_percentage: used }, cost: { total_api_duration_ms: clock }, rate_limits: rate,
+  });
+  const both = { five_hour: { used_percentage: 12 }, seven_day: { used_percentage: 43 } };
+  const r = runReportWithStub(payload(1000, both));
+  const quotas = () => r.readCalls().map(args => JSON.parse(args.find(a => a.startsWith("shepherd.quota=")).slice("shepherd.quota=".length)));
+  const cache = path.join(r.dir, "cache", "shepherd");
+  const stateFile = path.join(cache, fs.readdirSync(cache).find(f => f.startsWith("report-")));
+  const age = seconds => {
+    const s = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+    fs.writeFileSync(stateFile, JSON.stringify({ ...s, at: s.at - seconds, written: s.written - seconds }));
+    return s.at - seconds;
+  };
+  try {
+    const first = age(400);
+    r.invoke(payload(1000, both));
+    assert.equal(quotas().at(-1).at, first, "an idle rewrite keeps the original time");
+
+    r.invoke(payload(1000, { seven_day: both.seven_day }));
+    assert.equal(quotas().at(-1).at, first, "an expired window dropping out is not a new reading");
+
+    const before = Math.floor(Date.now() / 1000);
+    r.invoke(payload(2000, { seven_day: both.seven_day }));
+    const count = quotas().length;
+    const seen = JSON.parse(fs.readFileSync(stateFile, "utf8")).at;
+    assert.ok(seen >= before, "a deduplicated response still records its time");
+
+    const response = age(400);
+    r.invoke(payload(2000, { seven_day: both.seven_day }));
+    assert.equal(quotas().length, count + 1);
+    assert.equal(quotas().at(-1).at, response);
+
+    r.invoke(payload(3000, both, 30));
+    assert.ok(quotas().at(-1).at >= before, "a new response with the same usage is a new reading");
+  } finally { r.cleanup(); }
+});
+
+test("limits shown before a session's first API response are not reported", () => {
+  const r = runReportWithStub({ model: { display_name: "Claude" }, cost: { total_api_duration_ms: 0 }, rate_limits: { seven_day: { used_percentage: 43 } } });
+  try {
+    assert.equal(r.readCalls()[0].some(a => a.startsWith("shepherd.quota=")), false);
+  } finally { r.cleanup(); }
+});

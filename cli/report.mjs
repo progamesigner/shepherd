@@ -308,6 +308,11 @@ export async function runReport(_args, env = process.env) {
     quota = await enrichAntigravityQuota(quota, cache, terminalId);
   }
 
+  // Idle sessions redraw with old limits, so only a new API response makes the quota newer.
+  const clock = quota?.provider === "antigravity" ? null : data?.cost?.total_api_duration_ms ?? null;
+  // Limits shown before the first response have no known age.
+  if (clock === 0) quota = null;
+
   const sessionJson = JSON.stringify(session);
   const quotaBase = quota ? JSON.stringify(quota) : "";
   const signature = `${sessionJson}|${quotaBase}`;
@@ -316,20 +321,25 @@ export async function runReport(_args, env = process.env) {
   const stateFile = path.join(cache, `report-${key}`);
   const nowSec = Math.floor(Date.now() / 1000);
 
-  try {
-    const prev = fs.readFileSync(stateFile, "utf8");
-    const st = fs.statSync(stateFile);
-    if (prev === signature && nowSec - Math.floor(st.mtimeMs / 1000) < 300) return 0;
-  } catch {}
+  let prev = null;
+  try { prev = JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch {}
+
+  const at = clock !== null && prev?.clock === clock ? prev.at : nowSec;
+  const save = written => fs.writeFileSync(stateFile, JSON.stringify({ signature, clock, at, written }));
+
+  if (prev?.signature === signature && nowSec - prev.written < 300) {
+    if (prev.clock !== clock) try { save(prev.written); } catch {}
+    return 0;
+  }
 
   const labels = [`${LABELS.session}=${sessionJson}`];
   if (quota) {
-    labels.push(`${LABELS.quota}=${JSON.stringify({ at: nowSec, ...quota })}`);
+    labels.push(`${LABELS.quota}=${JSON.stringify({ at, ...quota })}`);
   }
 
   try {
     execFileSync("hc", ["label", terminalId, ...labels], { stdio: "ignore", timeout: 5000 });
-    fs.writeFileSync(stateFile, signature);
+    save(nowSec);
   } catch {}
   return 0;
 }

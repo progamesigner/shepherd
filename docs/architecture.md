@@ -48,7 +48,7 @@ Independent tool mods remain separate so they can be used, upgraded, or omitted 
 ## Data flow
 
 1. On an agent machine, a harness invokes `shepherd statusline ...`, `shepherd report`, or `shepherd hook copilot ...`.
-2. [`cli/report.mjs`](../cli/report.mjs) normalizes model, effort, context, cache, PR, and quota payloads and writes `shepherd.session` / `shepherd.quota` labels through `hc label` (deduplicated for 5 minutes).
+2. [`cli/report.mjs`](../cli/report.mjs) normalizes model, effort, context, cache, PR, and quota payloads and writes `shepherd.session` / `shepherd.quota` labels through `hc label` (deduplicated for 5 minutes). For Claude, the quota `at` is the time of the session's last API response, so an idle session's redraws never replace a newer reading.
 3. On the viewing computer, [`mods/shepherd-workspace/state/usage.js`](../mods/shepherd-workspace/state/usage.js) merges labels with on-demand `shepherd usage <provider>` queries and publishes `shepherd.quota.accounts`.
 4. Views and external mods read labels and app feeds through [`core/protocol.js`](../core/protocol.js).
 
