@@ -9,7 +9,7 @@ The installer only copies files. It never talks to Herdr App or `herdr-core`, so
 ## Before you install
 
 - You need Node.js 22 or newer (24 is what the checks run on) and a POSIX `sh`. Agent machines also need `hc`.
-- A layout of your own named `Shepherd` is replaced, and so is your binding for `ctrl-`` ` `` inside that layout. Other layouts, other key bindings and mods whose names are not listed below stay as they are.
+- A layout of your own named `Shepherd` is replaced, and so is your binding for `` ctrl-` `` inside that layout. Other layouts, other key bindings and mods whose names are not listed below stay as they are.
 - To see what would be written without touching your home directory, install into an empty directory first:
 
 ```sh
@@ -55,10 +55,8 @@ Unsent text in a chat box lives only in the running app, so send or copy it befo
 The installer does not delete files that a newer version no longer ships. After coming from 1.x, remove what 2.0 stopped using:
 
 ```sh
-cd ~/.config/herdr-app/mods
-rm -rf shepherd-brand shepherd-menu shepherd-pane shepherd-quota shepherd-tabs workspace-agents
-cd ~/.local/bin
-rm -rf .shepherd-libexec shepherd-report shepherd-handoff shepherd-codex-statusline shepherd-copilot-status
+cd ~/.config/herdr-app/mods && rm -rf shepherd-brand shepherd-menu shepherd-pane shepherd-quota shepherd-tabs workspace-agents
+cd ~/.local/bin && rm -rf .shepherd-libexec shepherd-report shepherd-handoff shepherd-codex-statusline shepherd-copilot-status
 ```
 
 Before you delete the old commands, change any status line or hook setting that still calls them. `shepherd-report` is now `shepherd report`, and the [agent setup page](integrations.md) has the current command for each agent.
@@ -73,8 +71,7 @@ There is no uninstall command. To take Shepherd out by hand:
 
 ```sh
 rm -f ~/.config/herdr-app/layouts/Shepherd.json
-cd ~/.config/herdr-app/mods
-rm -rf shepherd-workspace shepherd-chat shepherd-project shepherd-preview shepherd-live
+cd ~/.config/herdr-app/mods && rm -rf shepherd-workspace shepherd-chat shepherd-project shepherd-preview shepherd-live
 rm -rf ~/.config/herdr-app/data/shepherd-chat
 rm -rf ~/.local/bin/shepherd ~/.local/bin/shepherd.bak ~/.local/bin/.shepherd
 rm -f "${COPILOT_HOME:-$HOME/.copilot}/hooks/shepherd-status.json"*
