@@ -1,58 +1,79 @@
 # Shepherd
 
-Shepherd is a workspace layout and agent telemetry layer for Herdr App. It shows which coding agents need attention, tracks account quotas across machines, and keeps project files, chat views, and live previews beside your terminals.
+Shepherd is a layout and a set of mods for Herdr App, for people who run several coding agents at once. Its sidebar shows which agents are blocked or finished and how much account quota is left on each machine. Beside the terminals it puts a chat view of the agent's conversation, the project's files and changes, and live previews.
 
-## Install
+Agents report their model, context and activity through terminal labels in `herdr-core`, so an agent on a remote machine shows up the same way as a local one.
 
-Requirements: Node.js 22+ (24 recommended) and `hc` on agent machines. No `jq`, `curl`, `python3`, or `sqlite3` is required.
+## Get started
+
+You need Herdr App on the computer you look at, Node.js 22 or newer (24 recommended) and a POSIX `sh`. Machines where agents run also need `hc`. Nothing else is required.
+
+The installer only copies files and does not touch running terminals. It replaces a layout of your own named `Shepherd` and your `ctrl-`` ` `` binding inside that layout, after copying the old file to `<name>.bak`. The [install guide](docs/install.md) lists every file it writes and how to try it in an empty directory first.
+
+Download the latest release and install both parts:
 
 ```sh
-git clone https://github.com/progamesigner/shepherd.git
+curl -fsSLO https://github.com/progamesigner/shepherd/releases/latest/download/shepherd.tar.gz
+tar -xzf shepherd.tar.gz
 cd shepherd
 sh install.sh
 ```
 
-| Machine role | Command | Installed components |
+The last line of output is `Installed Shepherd`. Put `~/.local/bin` on your `PATH` and run `shepherd --help`, which prints the command list.
+
+| Machine | Command | What it installs |
 | --- | --- | --- |
-| Viewing computer (Herdr App) | `sh install.sh --app-only` | `layouts/Shepherd.json`, 5 self-contained `shepherd-*` mods, merged `keys.json` |
-| Agent machine (`herdr-core`) | `sh install.sh --cli-only` | `~/.local/bin/shepherd` CLI and drop-in hooks/plugins for existing Copilot and OpenCode setups |
-| Both roles | `sh install.sh` | Both parts |
+| Viewing computer (Herdr App) | `sh install.sh --app-only` | The `Shepherd` layout, five `shepherd-*` mods and one key binding |
+| Agent machine (`herdr-core`) | `sh install.sh --cli-only` | The `shepherd` command, plus a hook for Copilot CLI and a plugin for OpenCode where those are set up |
+| Both in one | `sh install.sh` | Both parts |
 
-Existing files replaced during installation are backed up with a `.bak` suffix. Third-party mods are left untouched. Put `~/.local/bin` on your `PATH` and verify with `shepherd --help`.
+Then, in Herdr App:
 
-## Quick start
+1. Select the **Shepherd** layout and open a space. The sidebar lists your machines, spaces and terminals.
+2. [Connect your coding agents](docs/integrations.md) (Claude Code, Antigravity, Copilot CLI, Codex, OpenCode). Until you do, rows show no model, context or quota.
 
-1. Select the **Shepherd** layout in Herdr App and open a space.
-2. Use the sidebar to switch spaces or panes, or switch sort order to **Priority** to surface blocked and finished agents first.
-3. Toggle **Project** or **Preview** from the top toolbar, and click the agent icon beside the active tab name (or press `Ctrl + `` `) to switch between terminal and chat.
-4. Connect your coding agents (Claude Code, Antigravity, Copilot CLI, Codex, OpenCode) using [docs/integrations.md](docs/integrations.md) to populate model, context, and quota details.
+## Everyday use
 
-## Overview and Maestro
+- Switch the sidebar's sort to **Priority** to bring blocked and finished agents to the top.
+- Click the agent icon beside the tab name, or press <kbd>Ctrl</kbd> + <kbd>`</kbd>, to switch a tab between its terminal and chat.
+- Toggle **Project** or **Preview** from the top toolbar to see files, changes and history, or a screenshot of a website or simulator.
+
+Two other mods open from Shepherd when they are installed:
 
 | Command palette | CLI | Action |
 | --- | --- | --- |
-| **Open Overview** | `shepherd open overview` | Opens Raven's Rest when installed |
-| **Toggle Maestro sidebar** | `shepherd open swarm` | Toggles the Maestro right sidebar when installed |
+| **Open Overview** | `shepherd open overview` | Opens Raven's Rest |
+| **Toggle Maestro sidebar** | `shepherd open swarm` | Shows or hides the Maestro sidebar on the right |
 
 ## Documentation
 
-| Topic | Guide |
+| I want to… | Start here |
 | --- | --- |
-| Architecture, layering, and repository layout | [docs/architecture.md](docs/architecture.md) |
-| Agent harnesses, status lines, hooks, and CLI reference | [docs/integrations.md](docs/integrations.md) |
-| Terminal labels, wire schemas, and app feeds | [docs/data.md](docs/data.md) |
-| Extending Shepherd with panels, screens, or standalone mods | [docs/extending.md](docs/extending.md) |
-| Daily workspace workflows and live preview configuration | [docs/workspace.md](docs/workspace.md) |
-| Tests and performance benchmarks | [docs/benchmarks.md](docs/benchmarks.md) |
+| Install on one machine or several, update, or remove Shepherd | [Install, update or remove](docs/install.md) |
+| Connect an agent, or look up a `shepherd` command | [Agent setup and CLI](docs/integrations.md) |
+| Find a terminal, chat with an agent, review a project or set up previews | [Using the workspace](docs/workspace.md) |
+| Set a tab name, badge or link from a script, or read Shepherd's data in my own mod | [Data reference](docs/data.md) |
+| Add a panel or a screen, or reuse Shepherd's code in another mod | [Extending Shepherd](docs/extending.md) |
+| Understand how the parts fit before changing the code | [Architecture](docs/architecture.md) |
+| Run the tests and benchmarks, or package a release | [Tests, benchmarks and releases](docs/benchmarks.md) |
+| Change the code with a coding agent | [AGENTS.md](AGENTS.md) |
 
-## Releases
+## Development
 
-Set the product version in `VERSION` (without the `v` prefix), then merge the change to `main`.
-Checks test and package pull requests and pushes to `main`. After the same commit
-has passed the `main` push checks, push its matching `v<version>` tag to create a
-GitHub Release automatically. Deleted tags and commits without successful `main`
-checks cannot release. Prerelease versions create prereleases.
+Clone the repository, since the release package leaves out the tests. There is nothing to build and there are no dependencies to install.
 
-Release reruns compare published assets with the rebuilt package and fail if they
-differ. Draft assets can be replaced before publication. Packages are attached to
-GitHub Releases; this workflow does not publish to external package registries.
+```sh
+git clone https://github.com/progamesigner/shepherd.git
+cd shepherd
+node --test tests/**/*.test.mjs tests/*.test.mjs
+```
+
+The tests install into temporary directories. To look at an installed tree yourself, run `SHEPHERD_TARGET=$(mktemp -d) sh install.sh`. Running `sh install.sh` without it replaces the files of the Herdr App you are using.
+
+## License
+
+Shepherd's own code is under the [MIT License](LICENSE). Third-party code keeps its license:
+
+- **Changes** builds on [herdr-reviewer](https://github.com/vytasgavelis/herdr-reviewer) ([MIT](mods/shepherd-project/changes/LICENSE)), which itself includes code from Herdr's "changes" mod (Apache-2.0, see the [notices](mods/shepherd-project/changes/THIRD-PARTY-NOTICES)).
+- **History** builds on [herdr-git-graph](https://github.com/rabeeh-ta/herdr-git-graph) ([MIT](mods/shepherd-project/history/LICENSE)).
+- Most icons are drawn after [Lucide](https://lucide.dev) ([ISC](mods/shepherd-workspace/icons/LICENSE-lucide.txt)).
