@@ -8,7 +8,7 @@ Agents report their model, context and activity through terminal labels in `herd
 
 You need Herdr App on the computer you look at, Node.js 22 or newer (24 recommended) and a POSIX `sh`. Machines where agents run also need `hc`. Nothing else is required.
 
-The installer only copies files and does not touch running terminals. It replaces a layout of your own named `Shepherd` and your `` ctrl-` `` binding inside that layout, after copying the old file to `<name>.bak`. The [install guide](docs/install.md) lists every file it writes and how to try it in an empty directory first.
+The installer only copies files and does not touch running terminals. It replaces a layout of your own named `Shepherd` and your `` ctrl-` `` binding inside that layout, after copying your file to `<name>.bak`. Later installs never overwrite that backup. The [install guide](docs/install.md) lists every file it writes and how to try it in an empty directory first.
 
 Download the latest release and install both parts:
 

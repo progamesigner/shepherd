@@ -2,6 +2,7 @@
 // Installs Shepherd layout, self-contained mods, unified CLI, and drop-in integrations.
 // Usage: node scripts/install.mjs [--app-only | --cli-only]
 
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,16 +10,43 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TARGET = process.env.SHEPHERD_TARGET || process.env.HOME || os.homedir();
+// Maps each installed path to the hash of what Shepherd last wrote there.
+const RECORD = path.join(TARGET, ".local", "state", "shepherd", "installed.json");
 
 const info = msg => process.stdout.write(` [INFO] ➜ ${msg}\n`);
 const fail = msg => { process.stderr.write(` [FAIL] ✖ ${msg}\n`); process.exit(1); };
 
-function backupAndEnsure(dest) {
-  fs.mkdirSync(path.dirname(dest), { recursive: true });
-  if (fs.existsSync(dest) && fs.statSync(dest).isFile()) {
-    fs.copyFileSync(dest, `${dest}.bak`);
-    info(`Backed up "${dest}" because file already existed`);
+const sha256 = data => crypto.createHash("sha256").update(data).digest("hex");
+
+function readRecord() {
+  try { return JSON.parse(fs.readFileSync(RECORD, "utf8")) || {}; } catch { return {}; }
+}
+
+function writeRecord() {
+  fs.mkdirSync(path.dirname(RECORD), { recursive: true });
+  fs.writeFileSync(RECORD, JSON.stringify(written, null, 2) + "\n");
+}
+
+// Copies a file to the first free backup name, unless a backup already holds the same content.
+function backup(dest, current) {
+  let bak = `${dest}.bak`;
+  for (let n = 1; fs.existsSync(bak); n++) {
+    if (fs.statSync(bak).isFile() && fs.readFileSync(bak).equals(current)) return;
+    bak = `${dest}.bak.${n}`;
   }
+  fs.copyFileSync(dest, bak, fs.constants.COPYFILE_EXCL);
+  info(`Backed up "${dest}" to "${bak}" because Shepherd has no record of writing that content`);
+}
+
+function replaceFile(dest, content, options) {
+  const next = Buffer.from(content);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  const current = fs.existsSync(dest) ? fs.readFileSync(dest) : null;
+  if (!current?.equals(next)) {
+    if (current && written[dest] !== sha256(current)) backup(dest, current);
+    fs.writeFileSync(dest, next, options);
+  }
+  written[dest] = sha256(next);
 }
 
 function deepMerge(base, patch) {
@@ -70,12 +98,11 @@ function installMod(modName, appDir) {
   for (const src of walkFiles(srcRoot)) {
     const rel = path.relative(srcRoot, src);
     const dst = path.join(dstRoot, rel);
-    backupAndEnsure(dst);
     if (/\.(?:js|mjs)$/.test(src)) {
       const text = fs.readFileSync(src, "utf8");
-      fs.writeFileSync(dst, rewriteCoreImports(text, src));
+      replaceFile(dst, rewriteCoreImports(text, src));
     } else {
-      fs.copyFileSync(src, dst);
+      replaceFile(dst, fs.readFileSync(src));
     }
   }
 
@@ -94,8 +121,7 @@ function installMod(modName, appDir) {
       if (!dep.startsWith("..") && !copied.has(dep)) queue.push(dep);
     }
     const dst = path.join(dstRoot, "core", rel);
-    backupAndEnsure(dst);
-    fs.writeFileSync(dst, text);
+    replaceFile(dst, text);
   }
 }
 
@@ -105,8 +131,7 @@ function installApp() {
   for (const src of walkFiles(path.join(ROOT, "layouts"))) {
     const rel = path.relative(ROOT, src);
     const dst = path.join(appDir, rel);
-    backupAndEnsure(dst);
-    fs.copyFileSync(src, dst);
+    replaceFile(dst, fs.readFileSync(src));
   }
 
   const modsDir = path.join(ROOT, "mods");
@@ -116,13 +141,15 @@ function installApp() {
 
   const keysSrc = path.join(ROOT, "keys.json");
   const keysDst = path.join(appDir, "keys.json");
-  backupAndEnsure(keysDst);
   let existing = {};
   if (fs.existsSync(keysDst)) {
     try { existing = JSON.parse(fs.readFileSync(keysDst, "utf8") || "{}"); } catch { existing = {}; }
   }
   const incoming = JSON.parse(fs.readFileSync(keysSrc, "utf8"));
-  fs.writeFileSync(keysDst, JSON.stringify(deepMerge(existing, incoming), null, 2) + "\n");
+  const merged = deepMerge(existing, incoming);
+  // Skipping also keeps the file out of the record, so it still counts as the user's.
+  if (JSON.stringify(merged) === JSON.stringify(existing)) return;
+  replaceFile(keysDst, JSON.stringify(merged, null, 2) + "\n");
 }
 
 function installCli() {
@@ -134,22 +161,19 @@ function installCli() {
     for (const src of walkFiles(srcDir)) {
       const rel = path.relative(srcDir, src);
       const dst = path.join(libDir, sub, rel);
-      backupAndEnsure(dst);
-      fs.copyFileSync(src, dst);
+      replaceFile(dst, fs.readFileSync(src));
     }
   }
 
   const cliPath = path.join(binDir, "shepherd");
-  backupAndEnsure(cliPath);
-  fs.writeFileSync(cliPath, '#!/bin/sh\nexec node "${0%/*}/.shepherd/cli/shepherd.mjs" "$@"\n', { mode: 0o755 });
+  replaceFile(cliPath, '#!/bin/sh\nexec node "${0%/*}/.shepherd/cli/shepherd.mjs" "$@"\n', { mode: 0o755 });
   fs.chmodSync(cliPath, 0o755);
 
   const copilotDir = process.env.COPILOT_HOME || path.join(TARGET, ".copilot");
   if (fs.existsSync(copilotDir) && fs.statSync(copilotDir).isDirectory()) {
     const src = path.join(ROOT, "integrations", "copilot", "hooks", "shepherd-status.json");
     const dst = path.join(copilotDir, "hooks", "shepherd-status.json");
-    backupAndEnsure(dst);
-    fs.copyFileSync(src, dst);
+    replaceFile(dst, fs.readFileSync(src));
   }
 
   const opencodeDir = path.join(TARGET, ".config", "opencode");
@@ -158,8 +182,7 @@ function installCli() {
     for (const src of walkFiles(srcRoot)) {
       const rel = path.relative(srcRoot, src);
       const dst = path.join(opencodeDir, rel);
-      backupAndEnsure(dst);
-      fs.copyFileSync(src, dst);
+      replaceFile(dst, fs.readFileSync(src));
     }
   }
 }
@@ -169,6 +192,7 @@ if (!fs.existsSync(TARGET) || !fs.statSync(TARGET).isDirectory()) {
 }
 
 const args = process.argv.slice(2);
+const written = readRecord();
 info(`Installing Shepherd into ${TARGET}`);
 if (args.length === 0) {
   installApp();
@@ -180,4 +204,5 @@ if (args.length === 0) {
 } else {
   fail("Usage: sh install.sh [--cli-only | --app-only]");
 }
+writeRecord();
 info("Installed Shepherd");

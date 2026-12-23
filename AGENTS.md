@@ -4,7 +4,7 @@ Shepherd is a layout and a set of mods for Herdr App, plus a `shepherd` command 
 
 ## What good work looks like here
 
-- Shepherd runs inside someone's working Herdr. Their Herdr has to keep working after an install, an update and a removal. The installer only copies files: it replaces the ones Shepherd owns, keeps a `.bak` of each, and merges `keys.json`. A change that widens what it touches puts the user's own layouts, mods and key bindings at risk.
+- Shepherd runs inside someone's working Herdr. Their Herdr has to keep working after an install, an update and a removal. The installer only copies files: it replaces the ones Shepherd owns and merges `keys.json`. Before it replaces content Shepherd did not write, it copies that to a new `.bak` file, and it never overwrites a backup. A change that widens what it touches puts the user's own layouts, mods and key bindings at risk.
 - A terminal may hold hours of an agent's work, and a chat box may hold a prompt someone is still writing. Neither should ever be lost. Closing, renaming and moving are the user's decisions. When Shepherd does one itself, it first checks that nothing is running there. Chat drafts live in memory, so check what your change does to them when a tab switches or the mod reloads.
 - People act on what the sidebar says. A stale or guessed status, context figure or quota is worse than an empty one, so show when a reading is old or missing.
 - Agents and the app are often on different machines. What crosses between them goes through terminal labels in the formats of `core/protocol.js`, which other mods read too.
@@ -20,5 +20,5 @@ Shepherd is a layout and a set of mods for Herdr App, plus a `shepherd` command 
 ## Writing the documentation
 
 - When a user would see a difference, update the page in docs/ in the same change. The table in README.md lists the pages by task. docs/install.md lists every file the installer writes, so update it when that set changes.
-- State limits plainly, such as a backup that reaches back only one install.
+- State limits plainly, such as an update that keeps no copy of the previous Shepherd version.
 - Examples use invented machine names, addresses and accounts.

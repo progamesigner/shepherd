@@ -32,7 +32,7 @@ The app part writes under `~/.config/herdr-app/`:
 
 - `layouts/Shepherd.json`
 - `mods/shepherd-workspace/`, `mods/shepherd-chat/`, `mods/shepherd-project/`, `mods/shepherd-preview/` and `mods/shepherd-live/`. Each mod gets its own copy of the shared code it needs, so you can delete one without breaking the others.
-- `keys.json`. The installer adds the `layout:Shepherd` binding and keeps your other entries. If the file is not valid JSON it is replaced, and the old text is in `keys.json.bak`.
+- `keys.json`. The installer adds the `layout:Shepherd` binding and keeps your other entries. If they already include it, the file is not touched. If the file is not valid JSON it is replaced, and the old text is kept as a [backup](#backups).
 
 The CLI part writes:
 
@@ -40,11 +40,20 @@ The CLI part writes:
 - `hooks/shepherd-status.json` in `~/.copilot` (or `$COPILOT_HOME`), only when that directory exists
 - `plugins/shepherd-session/tui.js` in `~/.config/opencode`, only when that directory exists
 
+Both parts write `~/.local/state/shepherd/installed.json`, a list of the files Shepherd wrote with a hash of each. The next install uses it to tell your files from its own.
+
 Put `~/.local/bin` on your `PATH` and run `shepherd --help` to check. Then select the **Shepherd** layout in Herdr App. If the app was open and still shows the old files, restart it.
 
 ## Backups
 
-When the installer replaces a file, it first copies the old one beside it with `.bak` added to the name. There is one backup per file, and the next install overwrites it. After a first install the backup is your own file. After an update it is the previous Shepherd file, and your original is gone. If you care about a file the installer replaces, copy it somewhere else before you update.
+Before the installer replaces a file that Shepherd did not write, or one you edited since the last install, it copies that file beside itself with `.bak` added to the name. If `.bak` is taken it uses `.bak.1`, then `.bak.2`. It never overwrites or deletes a backup, so your original stays in `.bak` and each later edit gets the next number. The installer prints the name of every backup it makes.
+
+A file that already has the right content is left alone. A file that is still exactly as Shepherd wrote it is replaced without a backup, so an update does not keep the previous Shepherd version. To go back, install the older release, but copy your `.bak` files somewhere else first if that release is 2.0.1 or older.
+
+The installers in 2.0.1 and older kept no list and overwrote `.bak` on every run. If you installed with one of them:
+
+- An existing `.bak` is kept, but after two or more installs it may hold an older Shepherd file instead of yours. An original that was already overwritten cannot be recovered.
+- The first install with a newer version cannot tell which files are yours, so it backs up every file it changes. Later installs back up only yours.
 
 ## Update
 
@@ -73,7 +82,8 @@ There is no uninstall command. To take Shepherd out by hand:
 rm -f ~/.config/herdr-app/layouts/Shepherd.json
 cd ~/.config/herdr-app/mods && rm -rf shepherd-workspace shepherd-chat shepherd-project shepherd-preview shepherd-live
 rm -rf ~/.config/herdr-app/data/shepherd-chat
-rm -rf ~/.local/bin/shepherd ~/.local/bin/shepherd.bak ~/.local/bin/.shepherd
+rm -rf ~/.local/bin/shepherd ~/.local/bin/.shepherd ~/.local/state/shepherd
+rm -f ~/.local/bin/shepherd.bak*
 rm -f "${COPILOT_HOME:-$HOME/.copilot}/hooks/shepherd-status.json"*
 rm -rf ~/.config/opencode/plugins/shepherd-session
 rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/shepherd"
@@ -81,4 +91,4 @@ rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/shepherd"
 
 4. Delete the `layout:Shepherd` entry from `~/.config/herdr-app/keys.json`, and `~/.config/herdr-app/preview-hosts.json` if you made one.
 
-The `.bak` files go away with the directories above. The ones beside `Shepherd.json` and `keys.json` remain, in case you want your earlier files back. `shepherd.*` labels stay on running terminals until those terminals end. Nothing else reads them.
+These commands also delete the backups of the files they remove, except the ones beside `Shepherd.json`. Those and the ones beside `keys.json` remain, in case you want your earlier files back. `shepherd.*` labels stay on running terminals until those terminals end. Nothing else reads them.
