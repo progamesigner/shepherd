@@ -8,7 +8,7 @@ Shepherd is a layout and a set of mods for Herdr App, plus a `shepherd` command 
 - A terminal may hold hours of an agent's work, and a chat box may hold a prompt someone is still writing. Neither should ever be lost. Closing, renaming and moving are the user's decisions. When Shepherd does one itself, it first checks that nothing is running there. Chat drafts live in memory, so check what your change does to them when a tab switches or the mod reloads.
 - People act on what the sidebar says. A stale or guessed status, context figure or quota is worse than an empty one, so show when a reading is old or missing.
 - Agents and the app are often on different machines. What crosses between them goes through terminal labels in the formats of `core/protocol.js`, which other mods read too.
-- Hooks and status lines run inside an agent's turn, many times a minute. Keep them fast and silent, and let them exit cleanly when `herdr-core` is absent.
+- Hooks and status lines run inside an agent's turn, many times a minute. Keep them fast, print only what the agent expects, and let them exit cleanly when `herdr-core` is absent.
 
 ## How to know a change is right
 
