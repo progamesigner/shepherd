@@ -1,6 +1,6 @@
 # Using the workspace
 
-[Home](../README.md) · [Independent screens](../README.md#independent-screens) · [Agent setup](integrations.md)
+[Home](../README.md) · [Install](install.md) · [Agent setup](integrations.md)
 
 ## Find a terminal
 
@@ -32,13 +32,13 @@ A single pane uses the toolbar for its name, folder, Git status, pull request an
 Double-click the pane name to rename it or its terminal ID to copy the address. Hover over the context bar for token counts, model, effort, fast mode, cache hits and quota details when available.
 
 - **Context** measures how much of the model's window you have used. The warning starts at 80%.
-- **Quota** measures how much you have left. A window below 30% appears beside the context bar. Click the sidebar quota for [all accounts](integrations.md#read-usage).
+- **Quota** measures how much you have left. A window below 30% appears beside the context bar. Click the sidebar quota for [all accounts](integrations.md#quota-probes-shepherd-usage).
 
 ## Switch between terminal and chat
 
 Click the agent icon beside the tab name or press <kbd>Ctrl</kbd> + <kbd>`</kbd> with the [default shortcut](../keys.json). The choice stays with this tab on this computer. Other clients still see the same terminal panes.
 
-Chat reads the agent's transcript on its machine. Type a message or answer a question from the agent. Sending an attachment to a remote agent copies the file to its machine first. Chat keeps the latest 600 messages and caches up to eight sessions, so save important drafts before cycling through many conversations.
+Chat reads the agent's transcript on its machine. Type a message or answer a question from the agent. Sending an attachment to a remote agent copies the file to its machine first. Chat keeps the latest 600 messages of a conversation. It remembers the unsent text and attachments of the eight terminals you opened most recently, and only while Herdr App is running. Send or copy a draft you care about before you cycle through more conversations or restart the app.
 
 ## Inspect a project
 

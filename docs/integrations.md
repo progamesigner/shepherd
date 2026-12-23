@@ -1,8 +1,8 @@
-# Agent Setup and CLI
+# Agent setup and CLI
 
-[Home](../README.md) · [Architecture](architecture.md) · [Data reference](data.md)
+[Home](../README.md) · [Install](install.md) · [Data reference](data.md)
 
-Install the CLI on every machine that runs coding agents:
+Install the CLI on every machine that runs coding agents. The [install guide](install.md) says what this writes and how to update or remove it.
 
 ```sh
 sh install.sh --cli-only

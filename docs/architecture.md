@@ -1,6 +1,6 @@
 # Shepherd Architecture
 
-[Home](../README.md) · [Integrations](integrations.md) · [Data reference](data.md) · [Extending](extending.md)
+[Home](../README.md) · [Install](install.md) · [Agent setup](integrations.md) · [Data reference](data.md) · [Extending](extending.md)
 
 Shepherd is organized around two platform boundaries:
 
@@ -12,7 +12,7 @@ Shepherd is organized around two platform boundaries:
 | Layer | Directory | Responsibility |
 | --- | --- | --- |
 | Core | [`core/`](../core) | Single source of truth for wire schemas (`protocol.js`), agent provider detection & quota parsing (`providers.js`), Git status (`git.js`), naming (`naming.js`), path/OS helpers (`platform.js`), inventory (`inventory.js`), event journal (`journal.js`), screen registry (`screens.js`), and shared GPUI cards (`ui.js`, `card.js`, `copy.js`). |
-| Agent CLI | [`cli/`](../cli) & [`integrations/`](../integrations) | Unified Node.js ESM CLI (`shepherd`) handling status lines, `report`, Codex MCP stdio server, Copilot OSC 7501 hooks, `handoff`, and on-demand `usage` probes. Drop-in third-party configs live under `integrations/`. |
+| Agent CLI | [`cli/`](../cli) & [`integrations/`](../integrations) | Unified Node.js ESM CLI (`shepherd`) handling status lines, `report`, the Codex MCP stdio server, harness hooks (`hook`, with OSC 7501 status for Copilot), activity events (`event`), actions sent back to a terminal (`act`), and on-demand `usage` probes. Drop-in third-party configs live under `integrations/`. |
 | Workspace & tool mods | [`mods/`](../mods) & [`layouts/Shepherd.json`](../layouts/Shepherd.json) | Five `shepherd-*` mods: one consolidated chrome mod (`shepherd-workspace`) plus four independent tool mods (`shepherd-chat`, `shepherd-project`, `shepherd-preview`, `shepherd-live`). |
 | Assembly & verification | [`scripts/install.mjs`](../scripts/install.mjs), [`tests/`](../tests), [`perf/`](../perf) | Self-contained mod installer (copies referenced `core/` files into each installed mod and rewrites imports, eliminating symlinks), unified `node --test` suite, and performance benchmarks. |
 
@@ -47,11 +47,12 @@ Independent tool mods remain separate so they can be used, upgraded, or omitted 
 
 ## Data flow
 
-1. On an agent machine, a harness invokes `shepherd statusline ...`, `shepherd report`, or `shepherd hook copilot ...`.
+1. On an agent machine, a harness invokes `shepherd statusline ...`, `shepherd report`, or `shepherd hook <harness> ...`.
 2. [`cli/report.mjs`](../cli/report.mjs) normalizes model, effort, context, cache, PR, and quota payloads and writes `shepherd.session` / `shepherd.quota` labels through `hc label` (deduplicated for 5 minutes). For Claude, the quota `at` is the time of the session's last API response, so an idle session's redraws never replace a newer reading.
-3. On the viewing computer, [`mods/shepherd-workspace/state/usage.js`](../mods/shepherd-workspace/state/usage.js) merges labels with on-demand `shepherd usage <provider>` queries and publishes `shepherd.quota.accounts`.
-4. Views and external mods read labels and app feeds through [`core/protocol.js`](../core/protocol.js).
+3. [`cli/hooks.mjs`](../cli/hooks.mjs) turns each harness hook into canonical events. [`cli/emit.mjs`](../cli/emit.mjs) appends them to a per-terminal log and writes the resulting state to the `shepherd.activity` label.
+4. On the viewing computer, [`mods/shepherd-workspace/state/usage.js`](../mods/shepherd-workspace/state/usage.js) merges labels with on-demand `shepherd usage <provider>` queries and publishes `shepherd.quota.accounts`.
+5. Views and external mods read labels and app feeds through [`core/protocol.js`](../core/protocol.js).
 
 ## Installation without symlinks
 
-The repository contains zero symlinks. All mods import directly from `../../core/` (or `../../../core/`) during development and testing. When `sh install.sh --app-only` runs, [`scripts/install.mjs`](../scripts/install.mjs) copies each mod into `~/.config/herdr-app/mods/<id>/`, copies its transitively referenced `core/` files into `<mod>/core/`, and rewrites those import specifiers to local paths.
+The repository contains zero symlinks. All mods import directly from `../../core/` (or `../../../core/`) during development and testing. When `sh install.sh --app-only` runs, [`scripts/install.mjs`](../scripts/install.mjs) copies each mod into `~/.config/herdr-app/mods/<id>/`, copies its transitively referenced `core/` files into `<mod>/core/`, and rewrites those import specifiers to local paths. The [install guide](install.md) lists everything the installer writes.

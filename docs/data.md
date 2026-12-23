@@ -1,4 +1,4 @@
-# Shepherd Data Reference
+# Shepherd data reference
 
 [Home](../README.md) · [Architecture](architecture.md) · [Extending](extending.md)
 
@@ -47,7 +47,7 @@ Terminal labels store **used** percentages; the app feed `shepherd.quota.account
 
 ## Activity schema (`shepherd.activity`)
 
-Materialized by [`core/activity.js`](../core/activity.js) from the per-terminal rolling NDJSON event log (`$XDG_CACHE_HOME/shepherd/events/<scope>-<terminal>.ndjson`). Shared by Shepherd, Raven's Rest, and Maestro without modifying `herdr-core`. Consumers send structured responses, prompts, cancellations, and handoffs back through `shepherd act <terminal> respond|prompt|cancel|handoff` (with `--id <request_id>` stale-attention guards).
+Materialized by [`core/activity.js`](../core/activity.js) from the per-terminal rolling NDJSON event log (`$XDG_CACHE_HOME/shepherd/events/<session>-<terminal>.ndjson`, where `<session>` is `$HC_SESSION` or `default`, and the cache directory falls back to `~/.cache`). The log is cut back to its latest 500 events whenever it passes 600. Shared by Shepherd, Raven's Rest, and Maestro without modifying `herdr-core`. Consumers send structured responses, prompts, cancellations, and handoffs back through `shepherd act <terminal> respond|prompt|cancel|handoff` (with `--id <request_id>` stale-attention guards).
 
 ```json
 {

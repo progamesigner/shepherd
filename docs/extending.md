@@ -1,6 +1,6 @@
 # Extending Shepherd
 
-[Home](../README.md) · [Architecture](architecture.md) · [Data reference](data.md)
+[Home](../README.md) · [Architecture](architecture.md) · [Data reference](data.md) · [Install](install.md)
 
 ## Read terminal data in a standalone mod
 
