@@ -17,6 +17,7 @@ Terminal labels travel with each terminal through `herdr-core`. `label(terminal,
 | `shepherd.issue` | Script | `{"n":42,"url":"https://example.com/issues/42"}`. |
 | `shepherd.ci` | Script | `{"state":"failed","url":"https://example.com/build/1"}`. |
 | `shepherd.preview` | Script | `http(s)` URL or `{"platform":"ios","target":"mac"}`. |
+| `shepherd.chat-server` | `shepherd chat <agent>` | Session ID (16 hexadecimal characters) for the terminal’s local Chat socket. Empty when the session ends normally. |
 | `shepherd.session` | `shepherd report` | Version 1 session JSON; read with `session(terminal)`. |
 | `shepherd.quota` | `shepherd report` | Version 1 quota JSON (`used` percentages); read with `quota(terminal)`. |
 | `shepherd.activity` | `shepherd event emit` / hooks | Version 2 projected activity snapshot; read with `activity(terminal)`. |

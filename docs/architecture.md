@@ -40,7 +40,7 @@ Independent tool mods remain separate so they can be used, upgraded, or omitted 
 
 | Mod | Role |
 | --- | --- |
-| [`mods/shepherd-chat`](../mods/shepherd-chat/main.js) | Transcript-backed chat view replacing the terminal pane |
+| [`mods/shepherd-chat`](../mods/shepherd-chat/main.js) | Chat view backed by agent transcripts or a server session |
 | [`mods/shepherd-project`](../mods/shepherd-project/main.js) | Right panel combining Files, Changes, and Git History |
 | [`mods/shepherd-preview`](../mods/shepherd-preview/main.js) | Read-only file preview (Markdown, JSON, CSV/TSV, images, PDF, code) |
 | [`mods/shepherd-live`](../mods/shepherd-live/main.js) | Website and iOS/Android simulator screenshot preview |
@@ -52,6 +52,17 @@ Independent tool mods remain separate so they can be used, upgraded, or omitted 
 3. [`cli/hooks.mjs`](../cli/hooks.mjs) turns each harness hook into canonical events. [`cli/emit.mjs`](../cli/emit.mjs) appends them to a per-terminal log and writes the resulting state to the `shepherd.activity` label.
 4. On the viewing computer, [`mods/shepherd-workspace/state/usage.js`](../mods/shepherd-workspace/state/usage.js) merges labels with on-demand `shepherd usage <provider>` queries and publishes `shepherd.quota.accounts`.
 5. Views and external mods read labels and app feeds through [`core/protocol.js`](../core/protocol.js).
+
+## Chat sessions
+
+The user chooses who owns the conversation. For an existing terminal, Chat reads the agent’s transcript and sends terminal actions. For a [server session](workspace.md#start-a-server-session), [the CLI](../cli/chat.mjs) owns one child process. The `shepherd.chat-server` label identifies a Unix socket under `~/.local/state/shepherd/chat/` on the agent machine. Chat runs `shepherd chat rpc` there through Herdr exec. A failed server action never falls back to terminal input.
+
+[ChatSession](../cli/chat-session.mjs) keeps the latest 600 items and returns changes since the view’s last revision. Each read includes the agent name, protocol, active turn, available actions and current permission choices. The socket checks the terminal ID. The session checks the turn and pending request before acting. The view never needs a protocol-specific request ID format or approval vocabulary.
+
+- [Codex](../cli/chat-codex.mjs) uses [App Server](https://developers.openai.com/codex/app-server/) turn IDs and completion events.
+- [ACP](../cli/chat-acp.mjs) assigns a local turn ID because [session/prompt](https://agentclientprotocol.com/protocol/v1/prompt-turn) stays open until the turn ends. Cancellation leaves the turn busy until the agent responds.
+
+An ACP program can run directly with `shepherd chat acp -- PROGRAM [ARGS...]`. For another protocol, implement its session setup, messages, completion, cancellation and permissions in an adapter. Register its launch command in `cli/chat.mjs`. Keep wire messages out of the view.
 
 ## Installation without symlinks
 

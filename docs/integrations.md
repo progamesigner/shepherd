@@ -40,9 +40,17 @@ If you prefer keeping your own custom status line script, pipe its JSON to `shep
 command -v shepherd >/dev/null && { printf '%s' "$input" | shepherd report >/dev/null 2>&1 & }
 ```
 
+### Chat servers
+
+Install the updated Shepherd CLI on the Mac or Linux agent machine and the updated mod on the viewing computer. Sign in with the agent's regular CLI first. [Start a server session](workspace.md#start-a-server-session) inside a Herdr terminal. Chat does not require hooks or a status line.
+
+Shepherd launches `codex app-server --listen stdio://`, `opencode acp`, `copilot --acp` or `agy acp`. Check the installed CLI's help if the command is unavailable. Codex supports command approvals in Chat. File edit approvals, network permissions and interactive questions return an unsupported request error.
+
+For another [ACP v1](https://agentclientprotocol.com/protocol/v1/initialization) agent, run `shepherd chat acp -- PROGRAM [ARGS...]`. For example, `shepherd chat acp -- opencode acp` launches OpenCode. Shepherd starts the program directly in the current folder. It must speak newline-delimited JSON-RPC over stdio. Chat does not provide client-side file or terminal operations. If an agent only offers persistent permissions, Chat cancels that request.
+
 ### Codex
 
-Merge the following into `~/.codex/config.toml` (runs natively on Node.js, no Python required):
+For the Codex terminal status line, merge the following into `~/.codex/config.toml` (runs natively on Node.js, no Python required):
 
 ```toml
 [features]
@@ -79,6 +87,8 @@ When a terminal label is absent or stale, `shepherd-workspace` runs `shepherd us
 | --- | --- |
 | `shepherd report` | Reads status line JSON from stdin and updates `shepherd.session` / `shepherd.quota` labels (5-minute dedup). |
 | `shepherd statusline claude\|copilot\|antigravity [--mode ...]` | Forwards input to `report` inside `hc` and renders the chosen footer mode. |
+| `shepherd chat codex\|opencode\|copilot\|antigravity` | Starts a new conversation in the current Herdr terminal. |
+| `shepherd chat acp -- PROGRAM [ARGS...]` | Launches another ACP v1 agent over stdio. |
 | `shepherd statusline codex [--mode silent\|compact\|full\|auto]` | Serves Codex's status line over stdio MCP. |
 | `shepherd hook claude\|copilot\|antigravity\|codex\|opencode EVENT` | Translates native harness hooks into canonical v2 events (`copilot` also emits OSC 7501). |
 | `shepherd event emit\|list\|state ...` | Appends or reads per-terminal canonical v2 NDJSON events and `shepherd.activity` state. |

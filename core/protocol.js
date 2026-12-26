@@ -3,6 +3,7 @@
 
 export const LABELS = {
   session: "shepherd.session",
+  chatServer: "shepherd.chat-server",
   quota: "shepherd.quota",
   activity: "shepherd.activity",
   handoff: "shepherd.handoff",

@@ -5,6 +5,10 @@ const USAGE = `Usage: shepherd statusline codex [--mode silent|compact|full|auto
                                         Serve Codex's footer (default: full)
        shepherd statusline claude|copilot|antigravity [--mode auto|silent|compact|full]
                                         Read JSON and draw a status line (Claude also: cache)
+       shepherd chat codex|opencode|copilot|antigravity
+                                        Start a new conversation in Chat
+       shepherd chat acp -- PROGRAM [ARGS...]
+                                        Start an ACP agent over stdio
        shepherd report                  Read status line JSON from stdin
        shepherd usage claude|codex|copilot|opencode
                                         Query signed-in provider usage as JSON
@@ -34,6 +38,9 @@ async function main(argv) {
         return r.status ?? (r.error ? 1 : 0);
       }
       break;
+    case "chat":
+      if (sub === "rpc" && rest.length === 3) return (await import("./chat.mjs")).client(...rest);
+      return (await import("./chat.mjs")).serve(sub, rest);
     case "report":
       return (await import("./report.mjs")).runReport(argv.slice(1));
     case "event":

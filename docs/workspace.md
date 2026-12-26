@@ -40,7 +40,32 @@ Double-click the pane name to rename it or its terminal ID to copy the address. 
 
 Click the agent icon beside the tab name or press <kbd>Ctrl</kbd> + <kbd>`</kbd> with the [default shortcut](../keys.json). The choice stays with this tab on this computer. Other clients still see the same terminal panes.
 
-Chat reads the agent's transcript on its machine. Type a message or answer a question from the agent. Sending an attachment to a remote agent copies the file to its machine first. Chat keeps the latest 600 messages of a conversation. It remembers the unsent text and attachments of the sixteen terminals you opened most recently, and only while Herdr App is running. Send or copy a draft you care about before you cycle through more conversations or restart the app.
+Press **Enter** to send or **Shift+Enter** for a new line. **Stop** stays available while you write the next message. If you scroll up, **New activity** takes you back to the latest update. When an agent needs an answer, choose an option in Chat or switch to the terminal if no choices appear.
+
+Chat copies remote attachments to the agent's machine before sending. If a send fails, check whether the message arrived before you try again. **Restore draft** brings back the text and attachments. If you already started typing, **Append to draft** adds them after your new text.
+
+Chat keeps the latest 600 messages of a conversation. It remembers the unsent text and attachments of the sixteen terminals you opened most recently, and only while Herdr App is running. Send or copy a draft you care about before you cycle through more conversations or restart the app.
+
+### Start a server session
+
+In a fresh Herdr terminal, go to the project folder and run one command. The agent needs to be installed and signed in on that machine. See [agent setup](integrations.md#chat-servers) for requirements.
+
+| Agent | Command | Protocol |
+| --- | --- | --- |
+| Codex | `shepherd chat codex` | Codex App Server |
+| OpenCode | `shepherd chat opencode` | ACP |
+| GitHub Copilot | `shepherd chat copilot` | ACP |
+| Antigravity | `shepherd chat antigravity` | ACP |
+
+Wait for **Open Chat**, then press <kbd>Ctrl</kbd> + <kbd>`</kbd>. Check the agent and protocol in the header. You can read replies as they arrive, expand tool calls and stop the current turn. While the agent works, you can draft your next message. Send it when the turn ends. Chat does not queue it automatically.
+
+Review each permission request before choosing an option. Chat shows one-time choices and never grants permanent access. If you stop an ACP turn, Chat cancels any pending permission requests. Send becomes available again when the agent confirms the turn has ended.
+
+Chat sends text, including slash commands and attachment paths. For commands, image input or prompts that require the agent's own interface, launch its regular CLI in a separate terminal.
+
+Return to the launching terminal and press **Ctrl+C** to end the server session. Each launch starts a fresh conversation. Chat cannot attach to a running server or resume a past server session.
+
+Regular terminal sessions still use transcript files. For Codex, Chat only shows history when it finds one distinct rollout file open in the agent's process tree. If none or several are open, use the terminal to read the conversation.
 
 ## Inspect a project
 

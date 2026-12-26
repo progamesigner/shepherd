@@ -4,7 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { mockHost, View, elements } from "../support/host.mjs";
+import { mockHost, View, elements, clicks, nodes } from "../support/host.mjs";
 
 const execCalls = [];
 const hcCalls = [];
@@ -17,7 +17,7 @@ let inputHandlers = {};
 
 export { View };
 export const { div, h_flex, v_flex, svg, image } = elements();
-export const TextView = div;
+export const TextView = { markdown: div };
 export const TextareaState = {
   new: () => ({
     set_auto_grow() {},
@@ -28,8 +28,9 @@ export const TextareaState = {
     focus() {},
   }),
 };
-export const Textarea = div, ScrollHandle = { new: () => ({ scroll_to_item() {} }) }, Popover = div;
-export const agents = () => [], terminals = () => [], panes = () => [], spaces = () => [];
+export const Textarea = { new: div }, ScrollHandle = { new: () => ({ scroll_to_item() {} }) }, Popover = div;
+const live = [];
+export const agents = () => [], terminals = () => live, panes = () => [], spaces = () => [];
 export const layout = () => currentLayout;
 export const hc = async (...args) => { hcCalls.push(args); return hcResult; };
 export const exec = async (...args) => { execCalls.push(args); return execResult; };
@@ -213,4 +214,95 @@ test("parseJsonlChunk parses codex, copilot, and agy transcripts", () => {
 
   const agy = parseJsonlChunk("agy", JSON.stringify({ type: "USER_INPUT", step_index: 3, created_at: "t1", content: "<USER_REQUEST>\nfast chat\n</USER_REQUEST>" }));
   assert.equal(agy[0].text, "fast chat");
+});
+
+test("failed sends keep text and files without overwriting a newer draft", async () => {
+  const chat = new Chat();
+  chat.init({}, cx);
+  const s = chat.use("t1");
+  s.attach = [{ path: "/tmp/notes", name: "notes" }];
+  currentValue = "first";
+  hcResult = { code: 1, stderr: "offline" };
+  chat.send(cx);
+  currentValue = "second";
+  await new Promise(resolve => setImmediate(resolve));
+  chat.take(s, [{ k: "user", id: "other", text: "first", ts: new Date().toISOString() }]);
+  assert.equal(currentValue, "second");
+  assert.equal(s.failed[0].text, "first");
+  assert.equal(s.failed[0].attach[0].name, "notes");
+  assert.equal(s.pending.length, 0);
+  hcResult = { code: 0, stdout: "" };
+});
+
+test("Codex App Server sends through the agent machine and never types into its terminal", async () => {
+  const chat = new Chat();
+  chat.init({}, cx);
+  const s = chat.use("remote/t4");
+  s.server = "1234567890abcdef";
+  s.actions = ["send"];
+  s.busy = true;
+  currentValue = "hello";
+  hcCalls.length = execCalls.length = 0;
+  execResult = { code: 0, stdout: '{"ok":true}' };
+  chat.send(cx);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(hcCalls.length, 0);
+  assert.deepEqual(execCalls[0][1].slice(0, 4), ["chat", "rpc", "t4", s.server]);
+  assert.equal(execCalls[0][2].on, "remote");
+});
+
+test("switching tabs preserves drafts and stale Stop and Allow buttons cannot act on the next turn", () => {
+  currentLayout = { id: "conversation", active: "chat-page" };
+  live.push({ address: "t7", labels: { "shepherd.chat-server": "0123456789abcdef" } });
+  const chat = new Chat();
+  chat.init({}, cx);
+  chat.where = () => ({ address: "t7" });
+  const s = chat.use("t7");
+  currentValue = "draft";
+  s.attach.push({ name: "file" });
+  s.turn = "first";
+  s.agent = { name: "OpenCode", protocol: "ACP" };
+  s.actions = ["stop"];
+  s.request = { id: 1, detail: "pwd", choices: [{ id: "once", label: "Allow once" }] };
+  chat.use("t8");
+  assert.equal(currentValue, "");
+  chat.render(cx);
+  assert.equal(currentValue, "draft");
+  assert.equal(s.attach.length, 1);
+  assert.ok(nodes.has("stop"));
+  assert.ok(nodes.has("approval-once"));
+  s.turn = "second";
+  execCalls.length = 0;
+  clicks.get("stop")({}, cx);
+  clicks.get("approval-once")({}, cx);
+  assert.equal(execCalls.length, 0);
+  live.length = 0;
+  currentLayout = null;
+});
+
+test("the server controls available actions and an unavailable send keeps the draft", async () => {
+  currentLayout = { id: "conversation", active: "chat-page" };
+  live.push({ address: "t8", labels: { "shepherd.chat-server": "0123456789abcdef" } });
+  const chat = new Chat();
+  chat.init({}, cx);
+  chat.where = () => ({ address: "t8" });
+  const s = chat.use("t8");
+  currentValue = "keep this";
+  const page = { agent: { name: "Sample", protocol: "ACP" }, items: [], actions: [], rev: 1 };
+  chat.rpc = async () => page;
+  await chat.refreshServer(s);
+  nodes.clear();
+  clicks.clear();
+  chat.render(cx);
+  assert.equal(clicks.has("send"), false);
+  assert.equal(nodes.has("stop"), false);
+  chat.send(cx);
+  assert.equal(currentValue, "keep this");
+  page.actions = ["send"];
+  page.rev++;
+  await chat.refreshServer(s);
+  chat.render(cx);
+  assert.ok(clicks.has("send"));
+  live.length = 0;
+  currentLayout = null;
 });

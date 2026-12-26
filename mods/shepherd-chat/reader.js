@@ -234,14 +234,9 @@ for p in "$1" $(pgrep -P "$1" 2>/dev/null); do
   done
 done
 exit 0`,
-  // The rollout it has open; else the newest one started in its folder.
+  // Several Codex threads may share a folder or process. Never guess which one is active.
   codex: OPEN + String.raw`
-f=$(open_files "$1" | grep -E '/sessions/.*rollout-[^/]*\.jsonl$' | sort -u | head -1)
-[ -n "$f" ] && { printf '%s\n' "$f"; exit 0; }
-root="$CODEX_HOME"; [ -n "$root" ] || root="$HOME/.codex"
-find "$root/sessions" -name 'rollout-*.jsonl' -mtime -3 2>/dev/null | xargs ls -t 2>/dev/null | while read -r f; do
-  head -c 20000 "$f" | grep -q "\"cwd\":\"$2\"" && { printf '%s\n' "$f"; break; }
-done
+open_files "$1" | grep -E '/sessions/.*rollout-[^/]*\.jsonl$' | sort -u | awk 'NR==1 {path=$0} END {if (NR==1) print path}'
 exit 0`,
   // Copilot marks the session it holds with inuse.<pid>.hold.
   copilot: String.raw`

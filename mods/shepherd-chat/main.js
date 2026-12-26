@@ -5,14 +5,11 @@
 // tab and keeps shared("shepherd.chat")[tab] = the terminal this page shows. The tab's panes
 // never change, so other Herdr clients see nothing of it.
 //
-// What it shows comes from the agent's transcript, read on the agent's machine (reader.js).
-// Messages, cancellations, and blocked attention responses go through `shepherd act` on the
-// agent's machine, reading structured prompts from `shepherd.activity` (protocol v2). Each
-// terminal keeps its own draft, attachments and conversation.
+// Regular agents use transcripts and terminal actions. App Server sessions use the CLI socket.
 
 import { findNode, icon } from "../../core/ui.js";
 import { status as gitStatus } from "../../core/git.js";
-import { SHARED, session as readSession, activity as readActivity } from "../../core/protocol.js";
+import { LABELS, SHARED, session as readSession, activity as readActivity } from "../../core/protocol.js";
 import { summarizeActivity } from "../../core/activity.js";
 import { machineOf as rawMachineOf, localId, shortPath as formatShortPath } from "../../core/platform.js";
 import { hash, imageSize, openThing, pickFiles, pasteFiles, fence } from "./helpers.js";
@@ -125,8 +122,8 @@ function diffLines(t, input, mono) {
 }
 
 const newSession = (address) => ({
-  address, path: null, items: [], results: new Map(), unresolved: [], offset: 0, located: 0, searched: false, error: null,
-  mode: null, pending: [], open: new Set(), shown: SHOWN, draft: "", attach: [], catalog: null, files: null, chosen: null,
+  address, server: null, path: null, items: [], results: new Map(), unresolved: [], offset: 0, located: 0, searched: false, error: null,
+  mode: null, failed: [], pending: [], open: new Set(), shown: SHOWN, draft: "", attach: [], catalog: null, files: null, chosen: null,
   follow: true, rev: 0, lastPoll: 0, lastDataAt: 0, fastUntil: 0, watching: null, repoll: false, forceLocate: false,
 });
 
@@ -154,7 +151,7 @@ export default class Chat extends View {
     this.picker = null; // "mode" | "model" | "effort"
     this.lastCanSend = false;
     this.scroll = ScrollHandle.new();
-    this.input = TextareaState.new({ placeholder: "Message the agent…   / for commands and skills, @ for files", rows: 1 });
+    this.input = TextareaState.new({ placeholder: "Message the agent…   @ for files", rows: 1 });
     this.input.set_auto_grow(1, 10);
     this.input.on("submit", (e, cx) => {
       if (e?.shift) return;
@@ -203,15 +200,19 @@ export default class Chat extends View {
 
   // Makes `address` the shown conversation: the draft and attachments go with the one left.
   use(address) {
-    if (this.s?.address === address) return this.s;
+    const server = terminals().find(t => t.address === address)?.labels?.[LABELS.chatServer] || null;
+    if (this.s?.address === address && this.s.server === server) return this.s;
     if (this.s) this.s.draft = this.input.value();
-    const s = this.sessions.get(address) ?? newSession(address);
+    let s = this.sessions.get(address) ?? newSession(address);
+    if (s.server !== server) {
+      s = { ...newSession(address), server, draft: s.draft, attach: s.attach, failed: s.failed };
+    }
     this.sessions.delete(address);
     this.sessions.set(address, s);
     if (this.sessions.size > SESSIONS) this.sessions.delete(this.sessions.keys().next().value);
     this.s = s;
-    this.input.set_value(s.draft ?? "");
-    this.lastCanSend = Boolean((s.draft ?? "").trim()) || Boolean(s.attach.length);
+    this.input.set_value(s.draft);
+    this.lastCanSend = Boolean(s.draft.trim()) || Boolean(s.attach.length);
     this.menu = null;
     this.picker = null;
     s.follow = true;
@@ -254,15 +255,48 @@ export default class Chat extends View {
     const s = this.use(address);
     const now = Date.now();
     if (s.chosen && now - s.chosen.at > 30000) { s.chosen = null; cx.notify(); }
-    if (pane?.cwd && s.cwd && pane.cwd !== s.cwd) s.forceLocate = true;
+    if (s.server) s.cwd = pane?.cwd;
+    else if (pane?.cwd && s.cwd && pane.cwd !== s.cwd) s.forceLocate = true;
     const agent = agents().find((a) => a.address === address);
     const working = (agent?.status ?? pane?.status) === "working";
-    const interval = !s.path ? 1000
+    const interval = s.server ? (s.turn ? 400 : 1500) : !s.path ? 1000
       : s.watching === s.path ? WATCH_SAFETY_MS
       : (working || now < (s.fastUntil ?? 0)) ? FAST_POLL_MS
       : IDLE_POLL_MS;
     if (s.forceLocate || now - (s.lastPoll ?? 0) >= interval) this.poll(cx, s);
     this.pollGit(cx, s, space, pane);
+  }
+
+  async rpc(s, request) {
+    const args = ["chat", "rpc", localId(s.address), s.server, JSON.stringify(request)];
+    const r = await exec("shepherd", args, { on: machineOf(s.address), timeout: 12000 });
+    if (r.code !== 0) throw Error(r.stderr || "Check the terminal connection.");
+    const data = JSON.parse(r.stdout);
+    if (!data.ok) throw Error(data.error || "No response from the chat server.");
+    return data;
+  }
+
+  async refreshServer(s) {
+    const data = await this.rpc(s, { op: "read", since: s.offset });
+    if (s.offset === data.rev && !s.error && s.actions?.length) return false;
+    s.error = null;
+    s.offset = data.rev;
+    s.agent = data.agent;
+    s.actions = data.actions;
+    s.turn = data.turn;
+    s.request = data.request;
+    s.settings = { model: data.model };
+    for (const item of data.items) {
+      const i = s.items.findIndex(it => it.id === item.id);
+      if (i < 0) s.items.push(item);
+      else s.items[i] = item;
+      if (item.k === "tool") s.results.set(item.id, item.result);
+    }
+    while (s.items.length > KEEP) s.results.delete(s.items.shift().id);
+    s.rev++;
+    if (!s.follow && data.items.length) s.unread = true;
+    if (s.follow && this.s === s) this.scrollDown = true;
+    return true;
   }
 
   // Finds the session's transcript from the agent's process, then reads what is new in it.
@@ -274,6 +308,11 @@ export default class Chat extends View {
       const on = machineOf(s.address);
       let changed = false;
       try {
+        if (s.server) {
+          s.forceLocate = false;
+          changed = await this.refreshServer(s);
+          return;
+        }
         const now = Date.now();
         const needsLocate = !s.path || s.forceLocate || (now - s.located > RELOCATE_MS && now - (s.lastDataAt ?? 0) > 15000);
         if (needsLocate) {
@@ -283,14 +322,17 @@ export default class Chat extends View {
           const info = JSON.parse(got.stdout || "{}");
           s.cwd = info?.foreground?.cwd ?? info?.cwd ?? s.cwd;
           const kind = kindOf(info?.status?.app) ?? kindOf(info?.foreground?.name) ?? kindOf(info?.foreground?.argv?.[0]) ?? s.kind;
-          if (kind !== s.kind) { Object.assign(s, { kind, path: null, watching: null, catalog: null }); changed = true; }
+          if (kind !== s.kind) {
+            Object.assign(s, { kind, path: null, watching: null, catalog: null, items: [], results: new Map(), rev: s.rev + 1 });
+            changed = true;
+          }
           const pid = info?.foreground?.pid;
           const script = LOCATE[kind];
           const r = script && Number.isInteger(pid)
             ? await exec("sh", ["-c", script, "sh", String(pid), s.cwd ?? "", info?.status?.title ?? ""], { on, timeout: 10000 }) : null;
           const path = r?.stdout?.trim().split("\n")[0] || null;
           if (!s.searched) { s.searched = true; changed = true; }
-          if (path && path !== s.path) {
+          if ((path || kind === "codex") && path !== s.path) {
             Object.assign(s, {
               path, watching: null, items: [], results: new Map(), unresolved: [], open: new Set(),
               offset: 0, shown: SHOWN, follow: true, usage: null, settings: {}, rev: (s.rev ?? 0) + 1,
@@ -385,6 +427,7 @@ export default class Chat extends View {
       s.unresolved = unresolved.filter((id) => s.results.has(id) && s.results.get(id) === null);
     }
     s.rev = (s.rev ?? 0) + 1;
+    if (!s.follow && items.some(it => ["user", "assistant", "note", "tool"].includes(it.k))) s.unread = true;
     if (s.follow && s === this.s) this.scrollDown = true;
   }
 
@@ -468,7 +511,7 @@ export default class Chat extends View {
     const hadMenu = Boolean(this.menu);
     const cursor = Math.min(value.length, this.input.selected_range()?.start ?? value.length);
     const before = value.slice(0, cursor);
-    const slash = /^\/(\S*)$/.exec(before);
+    const slash = s.server ? null : /^\/(\S*)$/.exec(before);
     const at = !slash && before.includes("@") ? /(?:^|\s)@([^\s@]*)$/.exec(before) : null;
     if (slash) {
       if (!s.catalog) this.loadCatalog(cx, s);
@@ -608,48 +651,86 @@ export default class Chat extends View {
   send(cx) {
     const s = this.s;
     if (!s) return;
-    const text = this.input.value().trim();
+    const draft = this.input.value();
+    const text = draft.trim();
     const files = s.attach.map((a) => a.path);
     if (!text && !files.length) return;
     const address = s.address;
     const agent = agents().find((a) => a.address === address);
-    if (agent?.status === "blocked") {
+    if (s.server && (!s.actions?.includes("send") || s.sending || s.error)) return;
+    const terminal = terminals().find(t => t.address === address);
+    if (terminal && (terminal.labels?.[LABELS.chatServer] || null) !== s.server) return;
+    const status = agent?.status ?? panes().find(p => p.terminal === address)?.status;
+    if (!s.server && (status === "blocked" || readActivity(terminal)?.phase === "blocked")) {
       notify({ title: "The agent is waiting for an answer", body: "Pick one of its choices first.", level: "warning" });
       return;
     }
+    const attach = s.attach;
     const images = s.attach.filter((a) => a.image).map((a) => a.image);
     this.input.set_value("");
     this.lastCanSend = false;
     s.attach = [];
     this.menu = null;
     const item = { k: "user", id: `pending-${Date.now()}`, text, images, at: Date.now(), pending: true };
-    if (!/^\//.test(text)) { s.pending.push(item); s.rev = (s.rev ?? 0) + 1; }
+    if (s.server || !/^\//.test(text)) { s.pending.push(item); s.rev = (s.rev ?? 0) + 1; }
     else if (/^\/(clear|resume)\b/.test(text)) s.forceLocate = true;
     s.follow = true;
+    s.sending = Boolean(s.server);
     s.fastUntil = Date.now() + 6000;
     this.scrollDown = true;
     cx.spawn(async (cx) => {
       const paths = [];
+      const fail = error => {
+        s.pending = s.pending.filter(p => p !== item);
+        s.failed.push({ text: draft, attach, error: String(error).split("\n")[0].slice(0, 160) });
+        s.sending = false;
+        s.rev++;
+        cx.notify();
+      };
       for (const f of files) {
         if (machineOf(address)) {
           const r = await hc(["put", address, f, "--json"]).catch(() => null);
           let landed = null;
           try { landed = JSON.parse(r?.stdout ?? "")?.path ?? null; } catch {}
-          if (r?.code !== 0 || !landed) { item.failed = `could not send ${f.split("/").pop()} to ${machineOf(address)}`; return cx.notify(); }
+          if (r?.code !== 0 || !landed) return fail(`Could not copy ${f.split("/").pop()} to ${machineOf(address)}`);
           paths.push(landed);
         } else paths.push(f);
       }
       const message = [...paths.map(quote), text].filter(Boolean).join(" ");
+      if (s.server) {
+        try {
+          const revision = s.offset;
+          await this.rpc(s, { op: "send", text: message });
+          if (revision === s.offset) s.actions = [];
+          s.pending = s.pending.filter(p => p !== item);
+          s.sending = false;
+          s.rev++;
+          this.poll(cx, s);
+          cx.notify();
+        } catch (error) { fail(error.message); }
+        return;
+      }
+      if (this.sessions.get(address) !== s) return fail("The conversation changed.");
       // Direct hc send avoids booting Node.js through `shepherd act prompt`.
       const r = await hc(["send", address, message]).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
       if (r.code !== 0) {
-        item.failed = (r.stderr || r.stdout || "not sent").split("\n")[0].slice(0, 160);
-        cx.notify();
+        fail(r.stderr || r.stdout || "Could not confirm delivery");
       } else {
+        item.sent = true;
+        cx.notify();
         this.poll(cx, s);
       }
     });
     cx.notify();
+  }
+
+  serverAction(cx, s, action) {
+    if (this.s !== s || s.turn !== action.turn) return;
+    cx.spawn(async cx => {
+      try { await this.rpc(s, action); }
+      catch (error) { notify({ title: s.agent?.name ?? "Chat", body: error.message, level: "warning" }); }
+      this.poll(cx, s);
+    });
   }
 
   stop(cx, address) {
@@ -736,8 +817,8 @@ export default class Chat extends View {
         .when(Boolean(it.text), (el) => el.child(div().px(14).py(9).rounded(16).bg(t.accent + "24")
           .when(Boolean(it.pending), (e) => e.opacity(0.65))
           .child(this.markdown(t, `um-${it.id}`, it.text, 13.5))))
-        .when(Boolean(it.pending), (el) => el.child(div().text_size(10.5).text_color(it.failed ? t.blocked : t.dim)
-          .child(it.failed ? `Not sent: ${it.failed}` : "Sending…"))));
+        .when(Boolean(it.pending), el => el.child(div().text_size(10.5).text_color(t.dim)
+          .child(it.sent ? "Sent · waiting for transcript" : "Sending…"))));
   }
 
   toolCard(t, it, cwd, working, mono) {
@@ -894,18 +975,54 @@ export default class Chat extends View {
         .child(div().text_color(t.foreground).font_medium().child(`${session.cache}%`)));
   }
 
-  // One round button that is Send while there is something to send, else Stop while the agent works.
-  sendButton(t, canSend, working, address) {
-    const stop = working && !canSend;
-    const layer = (id, on, bg, fg, glyph) => div().id(id).absolute().inset_0().rounded(14).bg(bg).flex().items_center().justify_center()
-      .opacity(on ? 1 : 0).transition("opacity", { duration: 180, easing: "ease-out" }).text_color(fg).child(glyph);
-    return div().id("send").relative().size(28).flex_none().rounded(14).cursor_pointer()
-      .when(!canSend && !working, (el) => el.opacity(0.45))
-      .tooltip(stop ? "Stop the agent's turn" : "Send (Enter)")
-      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-      .on_click((_e, cx) => (stop ? this.stop(cx, address) : this.send(cx)))
-      .child(layer("send-go", !stop, t.solid ?? t.accent, t.solid_foreground ?? t.accent_foreground, div().text_size(14).font_bold().child("↑")))
-      .child(layer("send-stop", stop, t.foreground, t.background, div().size(9).rounded(2).bg(t.background)));
+  sendButton(t, enabled) {
+    return div().id("send").size(28).flex_none().rounded(14).flex().items_center().justify_center()
+      .bg(t.solid ?? t.accent).text_color(t.solid_foreground ?? t.accent_foreground)
+      .when(!enabled, el => el.opacity(0.4))
+      .when(enabled, el => el.cursor_pointer().tooltip("Send (Enter)")
+        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+        .on_click((_e, cx) => this.send(cx)))
+      .child(div().text_size(14).font_bold().child("↑"));
+  }
+
+  stopButton(t, s) {
+    const turn = s.turn;
+    return h_flex().id("stop").h(28).px(10).gap(6).flex_none().rounded(14).items_center()
+      .bg(t.hover).text_size(12).cursor_pointer().tooltip("Stop this turn and keep your draft")
+      .on_click((_e, cx) => {
+        if (this.s !== s || turn !== s.turn) return;
+        if (s.server) this.serverAction(cx, s, { op: "stop", turn });
+        else this.stop(cx, s.address);
+      })
+      .child(div().size(8).rounded(2).bg(t.foreground)).child("Stop");
+  }
+
+  recovery(t, s, hasDraft) {
+    const first = s.failed[0];
+    return h_flex().gap(10).items_center().text_size(12).text_color(t.blocked)
+      .child(div().flex_1().min_w(0).truncate().tooltip(first.error).child(`Check delivery · ${first.error}`))
+      .child(div().id("recover").flex_none().cursor_pointer().text_color(t.accent)
+        .on_click((_e, cx) => {
+          if (this.s !== s || s.failed[0] !== first) return;
+          s.failed.shift();
+          this.input.set_value([this.input.value(), first.text].filter(Boolean).join("\n"));
+          s.attach.push(...first.attach);
+          this.input.focus();
+          cx.notify();
+        }).child(hasDraft ? "Append to draft" : "Restore draft"));
+  }
+
+  approval(t, s) {
+    const { id, detail, cwd, reason, choices } = s.request;
+    const turn = s.turn;
+    const choice = ({ id: decision, label }) => div().id("approval-" + decision).px(10).py(6).rounded(6)
+      .bg(t.hover).cursor_pointer().on_click((_e, cx) => this.serverAction(cx, s, { op: "answer", id, decision, turn })).child(label);
+    return v_flex().p(12).gap(8).rounded(10).border(1).border_color(t.blocked).text_size(12)
+      .child(reason || `${s.agent.name} needs permission`)
+      .when(Boolean(cwd), e => e.child(div().text_color(t.dim).child(cwd)))
+      .when(Boolean(detail), e => e.child(div().max_h(160).overflow_y_scrollbar()
+        .child(this.markdown(t, "approval-detail", fence(detail), 12))))
+      .child(h_flex().gap(8).flex_wrap().children(choices.map(choice)));
   }
 
   empty(t, title, body) {
@@ -923,17 +1040,18 @@ export default class Chat extends View {
     const { address, pane, space } = this.where();
     const s = address ? this.use(address) : null;
     const agent = agents().find((a) => a.address === address);
-    const status = agent?.status ?? pane?.status ?? null;
+    const status = s?.server ? (s.error ? null : s.request ? "blocked" : s.turn ? "working" : "idle")
+      : agent?.status ?? pane?.status ?? null;
     const working = status === "working";
     const blocked = status === "blocked";
     const mono = settings().font_family;
     const terminal = terminals().find((x) => x.address === address);
-    const act = readActivity(terminal);
+    const act = s?.server ? null : readActivity(terminal);
     const attention = act?.phase === "blocked" ? act.attention : null;
     const actText = act && act.phase !== "idle" ? summarizeActivity(act) : null;
     const isBlocked = blocked || Boolean(attention);
     // Shown again, or for another terminal: focus and sync immediately.
-    const shown = address || null;
+    const shown = s ?? null;
     if (shown !== this.focusedFor && !checking()) {
       this.focusedFor = shown;
       if (shown && s) {
@@ -943,7 +1061,7 @@ export default class Chat extends View {
       }
     }
     const kind = s?.kind ?? kindOf(agent?.app ?? pane?.app ?? pane?.program?.key);
-    const claude = kind === "claude";
+    const claude = !s?.server && kind === "claude";
     // Others' model, effort and context come from their own transcript.
     const session = claude ? readSession(terminal) : { model: s?.settings?.model, effort: s?.settings?.effort, ctx: s?.usage?.ctx, cache: s?.usage?.cache };
     const current = {
@@ -951,7 +1069,7 @@ export default class Chat extends View {
       model: s?.chosen?.model ?? MODELS.find((m) => m.name === session?.model)?.id ?? null,
       effort: s?.chosen?.effort ?? session?.effort ?? null,
     };
-    const name = agent?.program?.name || pane?.program?.name || KIND_NAMES[kind] || "Agent";
+    const name = s?.server ? s.agent?.name ?? "Agent" : agent?.program?.name || pane?.program?.name || KIND_NAMES[kind] || "Agent";
     const tabName = space?.tabs?.find((c) => c.id === pane?.tab)?.name
       ?? spaces().flatMap((x) => x.tabs ?? []).find((c) => c.id === pane?.tab)?.name;
 
@@ -1012,28 +1130,33 @@ export default class Chat extends View {
         .when(s.git.behind > 0, (e) => e.child(div().text_color(t.ansi3 ?? t.working).child(`↓${s.git.behind}`)))
         .when(s.git.dirty > 0, (e) => e.child(div().text_color(t.dim).child(`±${s.git.dirty}`)))))
       .child(div().flex_1())
+      .when(Boolean(s?.agent), el => el.child(div().max_w(200).truncate().text_color(t.dim)
+        .child(tabName && !/^\d+$/.test(tabName) ? `${name} · ${s.agent.protocol}` : s.agent.protocol)))
       .when(working, (el) => el.child(h_flex().gap(5).items_center().text_size(11).text_color(t.working)
         .child(svg("mods/workspace-chrome/spinner.svg").size(11).spin(900)).child("Working")))
       .when(blocked, (el) => el.child(div().flex_none().px(7).h(20).flex().items_center().rounded(6).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(status === "done", (el) => el.child(h_flex().gap(5).items_center().text_size(11).text_color(t.done).child(div().size(7).rounded(4).bg(t.done)).child("Done")))
       .when(Boolean(address), (el) => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.hover).text_size(10.5).text_color(t.dim).child(address)));
 
-    const searching = s && !s.path;
-    const body = !address ? this.empty(t, "No chat for this tab", "Press Chat in the tab bar (⌘⇧C) on a tab running an agent.")
+    const searching = s && !s.server && !s.path;
+    const body = !address ? this.empty(t, "No chat for this tab", "Press Ctrl + ` on a tab running an agent.")
       : !terminal ? this.empty(t, "This terminal has ended", "Press Chat in the tab bar to go back.")
+      : s?.server && !s.items.length && !s.pending.length && !working
+        ? this.empty(t, s.error ? "Connection lost" : s.offset ? `Message ${name}` : "Connecting…", s.offset ? "Enter sends your message. Shift+Enter adds a line." : "")
       : searching ? this.empty(t, s.searched ? `No ${KIND_NAMES[kind] ?? "agent"} session found yet` : "Looking for the session…",
-        s.searched ? (kind ? "Chat mode reads the agent's own session files on its machine. A new session shows up after its first message." : "Chat mode supports Claude Code, Codex, Copilot, Antigravity and OpenCode.") : "")
+        s.searched ? (kind === "codex" ? "Check the terminal with Ctrl + `. Chat needs a unique open Codex transcript." : kind ? "Chat mode reads the agent's own session files on its machine. A new session shows up after its first message." : "Chat mode supports Claude Code, Codex, Copilot, Antigravity and OpenCode.") : "")
       : v_flex().flex_1().min_h(0).relative()
         .child(v_flex().id("chat-list").size_full().pt(20).pb(12).gap(14).overflow_y_scrollbar().track_scroll(this.scroll)
-          .on_scroll_wheel((e, cx) => { if (e.delta.y > 0 && s.follow) { s.follow = false; cx.notify(); } })
+          .on_scroll_wheel((e, cx) => { if (e.delta.y > 0 && s.follow) { s.follow = false; s.unread = false; cx.notify(); } })
           .children(rows))
         .when(!s.follow, (el) => el.child(h_flex().absolute().bottom(12).left(0).right(0).justify_center()
           .child(div().id("latest").px(14).h(30).flex().items_center().gap(6).rounded(15).bg(t.popover).border(1).border_color(t.border)
             .text_size(12).text_color(t.foreground).cursor_pointer().hover((st) => st.bg(t.hover))
             .on_click((_e, cx) => { s.follow = true; this.scrollDown = true; cx.notify(); })
-            .child("↓ Latest"))));
+            .child(s.unread ? "↓ New activity" : "↓ Latest"))));
 
     const value = this.input.value();
+    const disabled = isBlocked || Boolean(s?.server && (!s.actions?.includes("send") || s.sending || s.error));
     const canSend = Boolean(value.trim()) || Boolean(s?.attach?.length);
     this.lastCanSend = canSend;
     const modeName = MODES.find((m) => m.id === current.mode)?.name ?? "Ask before edits";
@@ -1068,7 +1191,8 @@ export default class Chat extends View {
         .child(div().flex_1())
         .when(typeof session?.ctx === "number" || typeof session?.cache === "number", (el) => el.child(this.contextMeter(t, session)))
         .child(div().w(6).flex_none())
-        .child(this.sendButton(t, canSend, working, address)));
+        .when(s?.server ? !s.error && s.actions?.includes("stop") : working, el => el.child(this.stopButton(t, s)))
+        .child(this.sendButton(t, canSend && !disabled)));
 
     return v_flex()
       .id("chat")
@@ -1080,9 +1204,15 @@ export default class Chat extends View {
       .on_drop((e, cx) => { if (e.paths?.length) this.addFiles(e.paths, cx); })
       .child(header)
       .child(body)
-      .when(Boolean(s?.error), (el) => el.child(this.row("err", div().text_size(11).text_color(t.blocked).child(`Transcript: ${s.error}`))))
+      .when(Boolean(s?.error), (el) => el.child(this.row("err", div().text_size(11).text_color(t.blocked).child(`${s.server ? name : "Transcript"}: ${s.error}`))))
       .when(Boolean(terminal), (el) => el.child(h_flex().id("bottom").w_full().flex_none().justify_center().px(24).pb(16).pt(6)
         .child(v_flex().w_full().max_w(WIDTH).gap(8)
+          .when(Boolean(s?.server && working && canSend), c => c.child(div().text_size(12).text_color(t.muted)
+            .child(`Send this draft when ${name} finishes.`)))
+          .when(Boolean(s?.failed.length), c => c.child(this.recovery(t, s, canSend)))
+          .when(Boolean(s?.request && !s.error), c => c.child(this.approval(t, s)))
+          .when(isBlocked && !attention && !s?.server, c => c.child(div().text_size(12).text_color(t.blocked)
+            .child("Answer the agent in the terminal with Ctrl + `. Your draft stays here.")))
           .when(isBlocked && Boolean(attention), (c) => c.child(this.promptCard(t, address, attention)))
           .when(Boolean(this.menu), (c) => c.child(this.menuPanel(t)))
           .child(composer))));

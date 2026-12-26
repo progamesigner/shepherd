@@ -1,7 +1,7 @@
 // Active-space toolbar, compact tab picker, right-panel toggles, chat toggle, and screen actions.
 
 import { findNode } from "../../../core/ui.js";
-import { SHARED } from "../../../core/protocol.js";
+import { LABELS, SHARED } from "../../../core/protocol.js";
 import { isChatAgent } from "../../../core/providers.js";
 import { liveTabLabel } from "../../../core/naming.js";
 import { screens, installed, openScreen } from "../../../core/screens.js";
@@ -126,7 +126,8 @@ export default class Tabs extends View {
     const space = spaces().find(p => p.active);
     const tab = space?.tabs?.find(c => c.active)?.id;
     if (!tab) return null;
-    const mine = panes().filter(p => p.tab === tab && isChatAgent(p));
+    const servers = terminals().filter(t => t.labels?.[LABELS.chatServer]);
+    const mine = panes().filter(p => p.tab === tab && (isChatAgent(p) || servers.some(t => t.address === p.terminal)));
     const chats = shared(SHARED.chat) ?? {};
     const pane = mine.find(p => p.terminal === chats[tab]) ?? mine.find(p => p.focused) ?? mine[0];
     return pane ? { tab, pane, chat: chats[tab] === pane.terminal } : null;
