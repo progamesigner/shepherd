@@ -65,7 +65,7 @@ Chat sends text, including slash commands and attachment paths. For commands, im
 
 Return to the launching terminal and press **Ctrl+C** to end the server session. Each launch starts a fresh conversation. Chat cannot attach to a running server or resume a past server session.
 
-Regular terminal sessions still use transcript files. For Codex, Chat only shows history when it finds one distinct rollout file open in the agent's process tree. If none or several are open, use the terminal to read the conversation.
+Regular terminal sessions still use transcript files. For Codex, Chat ignores Guardian reviews and subagent transcripts when it looks for the main conversation. If it finds no main conversation or more than one, use the terminal to read the conversation.
 
 ## Inspect a project
 

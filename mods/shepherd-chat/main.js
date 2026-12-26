@@ -1144,7 +1144,7 @@ export default class Chat extends View {
       : s?.server && !s.items.length && !s.pending.length && !working
         ? this.empty(t, s.error ? "Connection lost" : s.offset ? `Message ${name}` : "Connecting…", s.offset ? "Enter sends your message. Shift+Enter adds a line." : "")
       : searching ? this.empty(t, s.searched ? `No ${KIND_NAMES[kind] ?? "agent"} session found yet` : "Looking for the session…",
-        s.searched ? (kind === "codex" ? "Check the terminal with Ctrl + `. Chat needs a unique open Codex transcript." : kind ? "Chat mode reads the agent's own session files on its machine. A new session shows up after its first message." : "Chat mode supports Claude Code, Codex, Copilot, Antigravity and OpenCode.") : "")
+        s.searched ? (kind === "codex" ? "Press Ctrl + ` to check the terminal. Chat needs one open Codex conversation." : kind ? "Chat mode reads the agent's own session files on its machine. A new session shows up after its first message." : "Chat mode supports Claude Code, Codex, Copilot, Antigravity and OpenCode.") : "")
       : v_flex().flex_1().min_h(0).relative()
         .child(v_flex().id("chat-list").size_full().pt(20).pb(12).gap(14).overflow_y_scrollbar().track_scroll(this.scroll)
           .on_scroll_wheel((e, cx) => { if (e.delta.y > 0 && s.follow) { s.follow = false; s.unread = false; cx.notify(); } })

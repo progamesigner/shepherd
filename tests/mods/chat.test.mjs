@@ -306,3 +306,33 @@ test("the server controls available actions and an unavailable send keeps the dr
   live.length = 0;
   currentLayout = null;
 });
+
+test("Codex locates the sole user rollout among open review and subagent files", async t => {
+  const { LOCATE } = await import("../../mods/shepherd-chat/reader.js");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "chat sessions "));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const sessions = path.join(dir, "sessions");
+  await fs.mkdir(sessions);
+  await fs.writeFile(path.join(dir, "lsof"), '#!/bin/sh\nprintf "%s\\n" "$OPEN_FILES"\n', { mode: 0o755 });
+  await fs.writeFile(path.join(dir, "pgrep"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const rollout = async (id, meta) => {
+    const file = path.join(sessions, "rollout-" + id + ".jsonl");
+    const header = JSON.stringify({ type: "session_meta", payload: { id, ...meta } });
+    await fs.writeFile(file, header + "\n" + JSON.stringify({ type: "event_msg" }) + "\n");
+    return file;
+  };
+  const locate = (...files) => execFileSync("sh", ["-c", LOCATE.codex, "sh", "99999999"], {
+    encoding: "utf8",
+    env: { ...process.env, PATH: dir + ":" + process.env.PATH, OPEN_FILES: files.map(f => "n" + f).join("\n") },
+  }).trim();
+  const main = await rollout("main", { source: "cli", thread_source: "user" });
+  const review = await rollout("review", { source: { subagent: { other: "guardian" } }, thread_source: "guardian_review", parent_thread_id: "main" });
+  const child = await rollout("child", { source: { subagent: { thread_spawn: {} } } });
+  const second = await rollout("second", { source: "cli" });
+  assert.equal(locate(review, main, child, main), main);
+  assert.equal(locate(main, second, review), "");
+  assert.equal(locate(child), "");
+  assert.equal(locate(review), "");
+  assert.equal(locate(second), second);
+  assert.equal(locate(), "");
+});

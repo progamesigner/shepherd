@@ -234,9 +234,25 @@ for p in "$1" $(pgrep -P "$1" 2>/dev/null); do
   done
 done
 exit 0`,
-  // Several Codex threads may share a folder or process. Never guess which one is active.
+  // A Codex process can also hold rollouts for Guardian reviews and subagents.
   codex: OPEN + String.raw`
-open_files "$1" | grep -E '/sessions/.*rollout-[^/]*\.jsonl$' | sort -u | awk 'NR==1 {path=$0} END {if (NR==1) print path}'
+open_files "$1" | grep -E '/sessions/.*rollout-[^/]*\.jsonl$' | sort -u | node --input-type=module -e '
+import { readFileSync } from "node:fs";
+import { open } from "node:fs/promises";
+let match;
+for (const path of readFileSync(0, "utf8").split("\n").filter(Boolean)) {
+  const file = await open(path, "r");
+  try {
+    const { value } = await file.readLines({ autoClose: false })[Symbol.asyncIterator]().next();
+    const { type, payload } = JSON.parse(value);
+    if (type !== "session_meta" || !payload) process.exit(0);
+    if (payload.source?.subagent || payload.thread_source === "guardian_review" || payload.parent_thread_id) continue;
+    if (match) process.exit(0);
+    match = path;
+  } finally { await file.close(); }
+}
+if (match) console.log(match);
+'
 exit 0`,
   // Copilot marks the session it holds with inuse.<pid>.hold.
   copilot: String.raw`
