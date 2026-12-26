@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mockHost, View, elements, clicks } from "../support/host.mjs";
+import { mockHost, View, elements, clicks, nodes } from "../support/host.mjs";
 
 const store = new Map();
 const commands = [];
@@ -125,6 +125,31 @@ test("blocked sidebar rows use a warning icon instead of a variable-width label"
   instance.render(cx);
   assert.ok(!labels.includes("Needs you"), JSON.stringify(labels));
   assert.ok(labels.includes("⚠"));
+});
+
+test("folded sub-agent control places the count before the chevron and aligns right", () => {
+  globalThis.localStorage.setItem("helpers.folded", JSON.stringify({ t1: true }));
+  currentAgents = [{ address: "t1", pane: "p1", tab: "tb1", status: "idle" }];
+  currentPanes = [{ pane: "p1", tab: "tb1", terminal: "t1" }];
+  currentTerminals = [
+    { address: "t1", state: "live", status: "idle", labels: {} },
+    { address: "t2", state: "live", status: "working", parent: "t1", labels: {} },
+    { address: "t3", state: "live", status: "idle", parent: "t1", labels: {} },
+  ];
+  currentSpaces = [{ id: "s1", active: true, tabs: [{ id: "tb1", name: "work" }] }];
+  currentProps = { view: "agents" };
+  const instance = new ShepherdWorkspace();
+  instance.init(currentProps, cx);
+  nodes.clear();
+  instance.render(cx);
+  const foldNode = nodes.get("fold-t1");
+  assert.ok(foldNode);
+  assert.ok(foldNode.calls.includes("justify_end"));
+  assert.equal(foldNode.children.length, 2);
+  assert.deepEqual(foldNode.children[0].children, ["2"]);
+  assert.equal(foldNode.children[1].kind, "svg");
+  assert.match(foldNode.children[1].arg, /chevron-right\.svg$/);
+  globalThis.localStorage.removeItem("helpers.folded");
 });
 
 test("assignColors preserves colors across reorder and picks least used for new spaces", () => {

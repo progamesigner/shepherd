@@ -10,24 +10,35 @@ export function mockHost(url, ...extra) {
 }
 
 export class View {}
-export const clicks = new Map(), hovers = new Map(), pointers = new Set();
+export const clicks = new Map(), hovers = new Map(), pointers = new Set(), nodes = new Map();
 
 export function elements(text, background) {
-  function div() {
-    let id;
-    const el = new Proxy({}, {
-      get: (_, key) => (value, apply) => {
-        if (key === "id") id = value;
-        if (key === "on_hover") hovers.set(id, value);
-        if (key === "cursor_pointer") pointers.add(id);
-        if (key === "on_click") clicks.set(id, value);
-        if (key === "bg") background?.(id, value);
-        if (key === "child" && typeof value === "string") text?.(value);
-        if (key === "when" && value) apply(el);
-        return el;
-      },
-    });
-    return el;
+  const byEl = new WeakMap();
+  function make(kind) {
+    return (arg) => {
+      const node = { kind, arg, id: null, children: [], calls: [] };
+      const el = new Proxy({}, {
+        get: (_, key) => (value, apply) => {
+          node.calls.push(key);
+          if (key === "id") { node.id = value; nodes.set(value, node); }
+          if (key === "on_hover") hovers.set(node.id, value);
+          if (key === "cursor_pointer") pointers.add(node.id);
+          if (key === "on_click") clicks.set(node.id, value);
+          if (key === "bg") background?.(node.id, value);
+          if (key === "child") {
+            if (typeof value === "string") text?.(value);
+            node.children.push(byEl.get(value) ?? value);
+          }
+          if (key === "children" && Array.isArray(value)) {
+            for (const c of value) node.children.push(byEl.get(c) ?? c);
+          }
+          if (key === "when" && value) apply(el);
+          return el;
+        },
+      });
+      byEl.set(el, node);
+      return el;
+    };
   }
-  return { div, h_flex: div, v_flex: div, svg: div, image: div };
+  return { div: make("div"), h_flex: make("h_flex"), v_flex: make("v_flex"), svg: make("svg"), image: make("image") };
 }
