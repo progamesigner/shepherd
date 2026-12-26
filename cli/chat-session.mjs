@@ -71,7 +71,7 @@ export class ChatSession {
     else this.update();
   }
 
-  async action({ op, since = 0, text, turn, id, decision }) {
+  async action({ op, since = 0, text = "", images = [], turn, id, decision }) {
     if (op === "read") {
       const items = [...this.items.values()].filter(it => it.rev > since);
       const actions = [];
@@ -80,11 +80,12 @@ export class ChatSession {
       const request = this.requests.values().next().value;
       return { items, rev: this.rev, model: this.model, turn: this.turn, request, agent: this.agent, actions };
     }
-    if (op === "send" && text?.trim()) {
+    if (op === "send" && (text.trim() || images.length)) {
+      if (images.length && !this.agent.images) throw Error("This agent only accepts text.");
       if (this.turn || this.starting) throw Error(`${this.agent.name} is still working.`);
       this.starting = true;
       this.update();
-      try { return await this.send(text); }
+      try { return await this.send(text, images); }
       finally { this.starting = false; this.update(); }
     }
     if (!turn || turn !== this.turn) throw Error("The turn changed. Check the conversation.");

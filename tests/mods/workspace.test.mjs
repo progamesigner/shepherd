@@ -258,3 +258,22 @@ test("LabelReconciler renames tab for direct pane terminal, clears label, and wa
   assert.equal(notifications.length, 1);
   assert.match(notifications[0].body, /Conflicting shepherd\.tab-name requests/);
 });
+
+test("Chat toolbar shows only the target pane's branch and folder in a split tab", () => {
+  currentSpaces = [{ id: "s1", active: true, tabs: [{ id: "tb1", name: "work", active: true }] }];
+  currentPanes = [
+    { pane: "p1", tab: "tb1", terminal: "t1", app: "codex", branch: "other", cwd: "/first", focused: true },
+    { pane: "p2", tab: "tb1", terminal: "t2", app: "codex", branch: "main", cwd: "/second" },
+  ];
+  currentLayout = { id: "root", children: [{ id: "conversation", active: "chat-page" }] };
+  store.set("shepherd.chat", { tb1: "t2" });
+  currentProps = { view: "tabs" };
+  const instance = new ShepherdWorkspace();
+  instance.init(currentProps, cx);
+  labels.length = 0;
+  instance.render(cx);
+  assert.ok(labels.includes("main"));
+  assert.ok(labels.includes("/second"));
+  assert.ok(!labels.includes("other"));
+  store.delete("shepherd.chat");
+});

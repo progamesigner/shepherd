@@ -123,7 +123,7 @@ test("ACP returns before prompt completion, streams into one reply and merges to
     content: [{ type: "content", content: { type: "text", text: "ok" } }] });
   update(chunk("three"));
   const page = await chat.action({ op: "read" });
-  assert.deepEqual(page.agent, { name: "Test agent", protocol: "ACP" });
+  assert.deepEqual(page.agent, { name: "Test agent", protocol: "ACP", images: false });
   assert.deepEqual(page.actions, ["stop"]);
   assert.deepEqual(page.items.map(it => it.text ?? it.input.description), ["hello", "one two", "List files", "three"]);
   assert.equal(page.items[2].result.text, "ok");
@@ -160,4 +160,33 @@ test("ACP forwards only offered one-time choices and cancels pending permissions
   await Promise.resolve();
   assert.equal(chat.turn, null);
   assert.equal([...chat.items.values()].at(-1).text, "Turn stopped");
+});
+
+test("Codex sends an image without requiring extra text", async () => {
+  const writes = [];
+  const chat = new CodexChat(msg => writes.push(msg), () => {});
+  chat.thread = "a";
+  const response = chat.action({ op: "send", text: "", images: ["/tmp/screen shot.png"] });
+  assert.deepEqual(writes[0]?.params.input, [{ type: "localImage", path: "/tmp/screen shot.png" }]);
+  chat.receive({ id: writes[0].id, result: { turn: { id: "t" } } });
+  await response;
+});
+
+test("ACP sends inline image data only when the agent supports images", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "chat-image-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "image.png");
+  const data = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  writeFileSync(file, Buffer.from(data, "base64"));
+  const writes = [];
+  const chat = new AcpChat(msg => writes.push(msg), () => {}, "Viewer");
+  const ready = chat.start();
+  chat.receive({ id: writes.shift().id, result: { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true } } } });
+  await Promise.resolve();
+  chat.receive({ id: writes.shift().id, result: { sessionId: "img" } });
+  await ready;
+  await chat.action({ op: "send", text: "look", images: [file] });
+  assert.deepEqual(writes.shift().params.prompt, [{ type: "image", mimeType: "image/png", data }, { type: "text", text: "look" }]);
+  const { chat: textOnly } = await startAcp();
+  await assert.rejects(textOnly.action({ op: "send", images: [file] }), /only accepts text/);
 });

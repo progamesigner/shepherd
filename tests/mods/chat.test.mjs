@@ -1,4 +1,5 @@
 import test from "node:test";
+import { randomUUID } from "node:crypto";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -30,13 +31,15 @@ export const TextareaState = {
 };
 export const Textarea = { new: div }, ScrollHandle = { new: () => ({ scroll_to_item() {} }) }, Popover = div;
 const live = [];
+export const pickFiles = async () => [];
 export const agents = () => [], terminals = () => live, panes = () => [], spaces = () => [];
 export const layout = () => currentLayout;
 export const hc = async (...args) => { hcCalls.push(args); return hcResult; };
 export const exec = async (...args) => { execCalls.push(args); return execResult; };
 export const watchFolder = async () => new Promise(() => {});
 export const theme = () => ({ background: "#111", foreground: "#eee", muted: "#999", dim: "#666", border: "#333", hover: "#222", accent: "#5b8def", blocked: "#d9649a", input: "#444" });
-export const shared = () => ({}), settings = () => ({}), window = () => ({ platform: "linux", visible: true });
+let platform = "linux";
+export const shared = () => ({}), settings = () => ({}), window = () => ({ platform, visible: true });
 export const home = () => "/home/user", appHome = () => "/tmp/herdr-app", nextCommand = async () => new Promise(() => {});
 export const notify = (n) => notifications.push(n), checking = () => true;
 
@@ -335,4 +338,110 @@ test("Codex locates the sole user rollout among open review and subagent files",
   assert.equal(locate(review), "");
   assert.equal(locate(second), second);
   assert.equal(locate(), "");
+});
+
+test("Chat leaves the title to the toolbar and shows the destination in the composer", () => {
+  currentLayout = { id: "conversation", active: "chat-page" };
+  const address = "remote/t1";
+  live.push({ address });
+  try {
+    const chat = new Chat();
+    chat.init({}, cx);
+    chat.where = () => ({ address, pane: { terminal: address, cwd: "/project" } });
+    nodes.clear();
+    chat.render(cx);
+    assert.equal(nodes.has("chat-head"), false);
+    assert.ok(nodes.get("chat-target").children.includes(address));
+  } finally { live.length = 0; currentLayout = null; }
+});
+
+test("pasting a screenshot stays with the original tab even if the user switches", async () => {
+  const chat = new Chat();
+  chat.init({}, cx);
+  const s = chat.use("t1");
+  const tasks = [];
+  const context = { notify() {}, spawn(fn) { tasks.push(fn(context)); } };
+  platform = "windows";
+  execResult = { code: 0, stdout: "C:\\Users\\Test\\my shot.png\r\n" };
+  inputHandlers.paste_other({}, context);
+  currentValue = "wait for image";
+  chat.send(context);
+  assert.equal(currentValue, "wait for image");
+  chat.use("t2");
+  while (tasks.length) await tasks.shift();
+  assert.equal(chat.s.attach.length, 0);
+  assert.equal(s.attach.length, 1);
+  platform = "linux";
+  assert.ok(s.attach[0].image);
+  assert.equal(s.attach[0].name, "my shot.png");
+});
+
+test("remote images use the uploaded path and keep their preview after the server echoes the turn", async () => {
+  const chat = new Chat();
+  chat.init({}, cx);
+  const s = chat.use("remote/t5");
+  s.server = "1234567890abcdef";
+  s.agent = { images: true };
+  s.actions = ["send"];
+  s.busy = true;
+  const image = { path: "C:\\Pictures\\photo.png" };
+  s.attach.push({ path: image.path, name: "photo.png", image });
+  currentValue = "describe this";
+  hcCalls.length = 0;
+  hcResult = { code: 0, stdout: '{"path":"/remote/photo.png"}' };
+  let sent;
+  chat.rpc = async (_, request) => { sent = request; return { accepted: "turn-1" }; };
+  chat.send(cx);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(hcCalls, [[["put", "remote/t5", image.path, "--json"]]]);
+  assert.deepEqual(sent, { op: "send", text: "describe this", images: ["/remote/photo.png"] });
+  chat.rpc = async () => ({ rev: 1, items: [{ id: "u", k: "user", turn: "turn-1", text: "[attachment]" }] });
+  await chat.refreshServer(s);
+  assert.deepEqual(s.items[0].images, [image]);
+  assert.equal(s.items[0].text, "describe this");
+  hcResult = { code: 0, stdout: "" };
+});
+
+test("Linux clipboard accepts PNG or local file URIs and preserves spaces", async t => {
+  const { pasteFiles } = await import("../../mods/shepherd-chat/helpers.js");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "clip test "));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const dest = path.join(dir, "paste.png");
+  platform = "linux";
+  execResult = { code: 0, stdout: "file:///home/user/my%20image.png\r\nfile://other/ignored\r\n" };
+  assert.deepEqual(await pasteFiles(dest), ["/home/user/my image.png"]);
+  const [cmd, args] = execCalls.at(-1);
+  await fs.writeFile(path.join(dir, "wl-paste"), '#!/bin/sh\ntest "$3" = image/png && printf "png bytes"\n', { mode: 0o755 });
+  const env = { ...process.env, WAYLAND_DISPLAY: "test", PATH: dir + ":" + process.env.PATH };
+  execResult = { code: 0, stdout: execFileSync(cmd, args, { env, encoding: "utf8" }) };
+  assert.deepEqual(await pasteFiles(dest), [dest]);
+  assert.equal(await fs.readFile(dest, "utf8"), "png bytes");
+});
+
+test("a cached screenshot has a working thumbnail path and can be removed from the composer", async t => {
+  const dir = path.join(appHome(), "data/shepherd-chat/files");
+  await fs.mkdir(dir, { recursive: true });
+  const file = path.join(dir, randomUUID() + ".png");
+  t.after(() => fs.unlink(file));
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  await fs.writeFile(file, Buffer.from(png, "base64"));
+  const chat = new Chat();
+  chat.init({}, cx);
+  const s = chat.use("t9");
+  const image = { path: file };
+  let ready;
+  chat.cacheImage(image, { spawn(fn) { ready = fn(cx); } });
+  await ready;
+  assert.equal(path.join(appHome(), image.thumbnail.rel), file);
+  assert.equal(image.thumbnail.w, 1);
+  assert.equal(image.thumbnail.h, 1);
+  currentLayout = { id: "conversation", active: "chat-page" };
+  live.push({ address: "t9" });
+  t.after(() => { currentLayout = null; live.length = 0; });
+  s.attach.push({ path: file, name: "photo.png", image });
+  chat.where = () => ({ address: "t9" });
+  chat.render(cx);
+  assert.ok(nodes.has("att-img-0"));
+  clicks.get("att-x-0")({}, { ...cx, stop_propagation() {} });
+  assert.equal(s.attach.length, 0);
 });

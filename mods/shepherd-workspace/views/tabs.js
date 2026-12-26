@@ -318,7 +318,6 @@ export default class Tabs extends View {
     const tab = shown.find(item => item.active);
     const allPanes = panes();
     const lone = tab && loneHeader(allPanes, tab.id);
-    const lonePane = lone ? allPanes.find(p => p.tab === tab.id) : null;
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     rememberWidth(root, sidebar);
     this.syncSidebar(sidebar);
@@ -330,6 +329,7 @@ export default class Tabs extends View {
     const panels = panelItems(body, props()?.panels);
     this.syncChat(root);
     const chatTarget = this.chatTarget();
+    const contextPane = chatTarget?.chat ? chatTarget.pane : lone ? allPanes.find(p => p.tab === tab.id) : null;
     const windows = w?.platform === "windows";
     const zoom = settings().zoom;
     const compact = (this.rowWidth ?? 900) / zoom < 830;
@@ -399,12 +399,12 @@ export default class Tabs extends View {
         .text_color(t.foreground).truncate().max_w(150).child(space?.name ?? "Space")))
       .when(!compact, el => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(12).flex_none().text_color(t.dim)))
       .child(picker())
-      .when(Boolean(lonePane?.branch), el => el.child(gitChip(t, lonePane, space)))
+      .when(Boolean(contextPane?.branch), el => el.child(gitChip(t, contextPane, space)))
       .when(Boolean(lone?.pr), el => el.child(prPill(t, "tab-pr", lone.pr)))
       .when(Boolean(lone?.activity && lone.activity.phase !== "idle"), el => el.child(activityChip(t, lone.activity)))
       .child(h_flex().flex_1().min_w(0).justify_center().text_size(11.5).text_color(t.dim)
-        .when(Boolean(lonePane?.cwd) && !compact, el => el.child(div().id("tab-cwd").min_w(0).truncate()
-          .tooltip(lonePane.cwd).child(this.cwdLabel(lonePane.cwd, space?.machine, cx)))))
+        .when(Boolean(contextPane?.cwd) && !compact, el => el.child(div().id("tab-cwd").min_w(0).truncate()
+          .tooltip(contextPane.cwd).child(this.cwdLabel(contextPane.cwd, space?.machine, cx)))))
       .when(Boolean(lone && (lone.ctx !== null || lone.tight.length)), el => el.child(quota(t, lone)))
       .child(chooser())
       .child(toggle("swarm", "Maestro", "mods/shepherd-workspace/icons/swarm.svg", this.maestroInstalled && maestro && !maestro.hidden,

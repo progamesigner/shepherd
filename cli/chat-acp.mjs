@@ -1,3 +1,5 @@
+import { readFile } from "node:fs/promises";
+import { extname } from "node:path";
 import { ChatSession, clip } from "./chat-session.mjs";
 
 export class AcpChat extends ChatSession {
@@ -12,17 +14,25 @@ export class AcpChat extends ChatSession {
     if (hello.protocolVersion !== 1) throw Error("Chat requires ACP v1");
     const session = await this.call("session/new", { cwd: process.cwd(), mcpServers: [] });
     if (!session.sessionId) throw Error("The agent returned no session ID");
+    this.agent.images = hello.agentCapabilities?.promptCapabilities?.image === true;
     this.sessionId = session.sessionId;
     this.model = session.models?.currentModelId;
     this.update();
   }
 
-  send(text) {
+  async send(text, images) {
+    const prompt = [];
+    for (const path of images) {
+      const ext = extname(path).slice(1).toLowerCase().replace("jpg", "jpeg");
+      if (!["png", "jpeg", "gif", "webp"].includes(ext)) throw Error("Unsupported image format");
+      prompt.push({ type: "image", mimeType: "image/" + ext, data: await readFile(path, "base64") });
+    }
+    if (text) prompt.push({ type: "text", text });
     const turn = this.turn = `prompt-${this.seq + 1}`;
     this.reply = null;
-    this.put({ k: "user", id: turn, text: clip(text, 8000) });
+    this.put({ k: "user", id: turn, turn, text: clip(text || "[Image]", 8000) });
     // ACP answers session/prompt only after the entire turn has finished.
-    this.call("session/prompt", { sessionId: this.sessionId, prompt: [{ type: "text", text }] }).then(
+    this.call("session/prompt", { sessionId: this.sessionId, prompt }).then(
       ({ stopReason }) => {
         const reason = stopReason === "cancelled" ? "Turn stopped"
           : stopReason === "end_turn" ? null : `Turn ended (${stopReason})`;

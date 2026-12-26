@@ -2,7 +2,7 @@ import { ChatSession, clip } from "./chat-session.mjs";
 
 export class CodexChat extends ChatSession {
   constructor(write, status) {
-    super(write, status, { name: "Codex", protocol: "App Server" });
+    super(write, status, { name: "Codex", protocol: "App Server", images: true });
   }
 
   async start() {
@@ -14,8 +14,10 @@ export class CodexChat extends ChatSession {
     this.update();
   }
 
-  async send(text) {
-    const result = await this.call("turn/start", { threadId: this.thread, input: [{ type: "text", text }] });
+  async send(text, images) {
+    const input = images.map(path => ({ type: "localImage", path }));
+    if (text) input.push({ type: "text", text });
+    const result = await this.call("turn/start", { threadId: this.thread, input });
     if (!this.turn && this.completed !== result.turn.id) this.turn = result.turn.id;
     return { accepted: result.turn.id };
   }
@@ -57,7 +59,7 @@ export class CodexChat extends ChatSession {
       const done = method === "item/completed";
       if (it.type === "userMessage") {
         const text = it.content.map(c => c.text ?? c.path ?? "[attachment]").join("\n");
-        this.put({ k: "user", id: it.id, text: clip(text, 8000) });
+        this.put({ k: "user", id: it.id, turn: p.turnId ?? this.turn, text: clip(text, 8000) });
       } else if (it.type === "agentMessage" && it.text) {
         this.put({ k: "assistant", id: it.id, text: clip(it.text) });
       } else if (["commandExecution", "fileChange", "mcpToolCall", "webSearch"].includes(it.type)) {

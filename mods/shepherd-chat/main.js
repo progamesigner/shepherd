@@ -7,15 +7,14 @@
 //
 // Regular agents use transcripts and terminal actions. App Server sessions use the CLI socket.
 
-import { findNode, icon } from "../../core/ui.js";
-import { status as gitStatus } from "../../core/git.js";
+import { findNode } from "../../core/ui.js";
 import { LABELS, SHARED, session as readSession, activity as readActivity } from "../../core/protocol.js";
 import { summarizeActivity } from "../../core/activity.js";
-import { machineOf as rawMachineOf, localId, shortPath as formatShortPath } from "../../core/platform.js";
-import { hash, imageSize, openThing, pickFiles, pasteFiles, fence } from "./helpers.js";
+import { machineOf as rawMachineOf, localId, base, shortPath as formatShortPath } from "../../core/platform.js";
+import { hash, imageSize, openThing, pasteFiles, fence } from "./helpers.js";
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
-import { agents, terminals, panes, spaces, layout, hc, exec, watchFolder, theme, shared, settings, window, home, appHome, nextCommand, notify, checking } from "herdr";
+import { pickFiles, agents, terminals, panes, spaces, layout, hc, exec, watchFolder, theme, shared, settings, window, home, appHome, nextCommand, notify, checking } from "herdr";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
 import { READER, PROGRAMS, OPENCODE, LOCATE, CATALOG, SKILL_HOMES, FILES, modeOnScreen, kindOf, KIND_NAMES } from "./reader.js";
@@ -44,7 +43,6 @@ const delay = (cx, ms) => new Promise((r) => {
 });
 const norm = s => String(s ?? "").replace(/<\/?pasted_content[^>]*>/g, "").replace(/\s+/g, " ").trim();
 const quote = p => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`);
-const gitEqual = (a, b) => a === b || (Boolean(a && b) && a.branch === b.branch && a.ahead === b.ahead && a.behind === b.behind && a.dirty === b.dirty);
 
 let keysBound = false;
 
@@ -144,6 +142,7 @@ const BUILTIN_INDEX = BUILTIN.map((c) => ({ ...c, nameLow: c.name.toLowerCase(),
 
 export default class Chat extends View {
   init(_props, cx) {
+    this.fileSeq = 0;
     this.sessions = new Map(); // address -> its conversation, draft and attachments
     this.s = null;
     this.images = new Map(); // Only in-flight thumbnails need a shared lookup.
@@ -159,7 +158,7 @@ export default class Chat extends View {
       this.send(cx);
     });
     this.input.on("change", (_e, cx) => this.complete(cx));
-    this.input.on("paste_other", (_e, cx) => this.pasted(cx));
+    this.input.on("paste_other", (_e, cx) => this.addFiles("paste", cx));
     if (checking()) return;
     if (!keysBound) {
       keysBound = true;
@@ -191,7 +190,7 @@ export default class Chat extends View {
     const tab = space?.tabs?.find((c) => c.active)?.id ?? null;
     const address = tab ? shared(CHATS)?.[tab] ?? null : null;
     const pane = address ? panes().find((p) => p.terminal === address) ?? null : null;
-    return { address, pane, tab, space };
+    return { address, pane };
   }
 
   visible() {
@@ -250,7 +249,7 @@ export default class Chat extends View {
   // A hidden page or minimized window does nothing: no transcript reads.
   tick(cx) {
     if (!this.visible() || window()?.visible === false) return;
-    const { address, pane, space } = this.where();
+    const { address, pane } = this.where();
     if (!address) return;
     const s = this.use(address);
     const now = Date.now();
@@ -264,7 +263,6 @@ export default class Chat extends View {
       : (working || now < (s.fastUntil ?? 0)) ? FAST_POLL_MS
       : IDLE_POLL_MS;
     if (s.forceLocate || now - (s.lastPoll ?? 0) >= interval) this.poll(cx, s);
-    this.pollGit(cx, s, space, pane);
   }
 
   async rpc(s, request) {
@@ -287,6 +285,7 @@ export default class Chat extends View {
     s.request = data.request;
     s.settings = { model: data.model };
     for (const item of data.items) {
+      if (item.k === "user" && s.sent?.has(item.turn)) Object.assign(item, s.sent.get(item.turn));
       const i = s.items.findIndex(it => it.id === item.id);
       if (i < 0) s.items.push(item);
       else s.items[i] = item;
@@ -405,9 +404,16 @@ export default class Chat extends View {
       }
       if (it.k === "user" && pending.length) {
         const n = norm(it.text);
-        let i = pending.findIndex((p) => n && (n === norm(p.text) || n.includes(norm(p.text)) || norm(p.text).includes(n)));
+        let i = pending.findIndex(p => n && n === norm(p.message ?? p.text));
+        if (i < 0) i = pending.findIndex(p => n && p.text && (n.includes(norm(p.text)) || norm(p.text).includes(n)));
         if (i < 0 && Date.parse(it.ts) >= pending[0].at - 5000) i = 0;
-        if (i >= 0) pending.splice(i, 1);
+        if (i >= 0) {
+          const [sent] = pending.splice(i, 1);
+          if (sent.images?.length && !it.images?.length && sent.message && n === norm(sent.message)) {
+            it.images = sent.images;
+            it.text = sent.caption;
+          }
+        }
       }
       if (it.k === "tool") {
         s.results.set(it.id, null);
@@ -444,12 +450,12 @@ export default class Chat extends View {
     img.thumbnail = {};
     this.images.set(ref, img.thumbnail);
     const ext = (img.media?.split("/")[1] ?? img.path?.split(".").pop() ?? "png").replace("jpeg", "jpg").toLowerCase();
-    const rel = `${CACHE}/${ref}.${ext}`, abs = `${appHome()}/${rel}`;
+    const rel = img.path ? `${CACHE}/files/${base(img.path)}` : `${CACHE}/${ref}.${ext}`;
+    const abs = `${appHome()}/${rel}`;
     cx.spawn(async (cx) => {
       try {
         const buf = data ? Buffer.from(data, "base64") : Buffer.from(await fs.readFile(img.path));
         if (data) await fs.writeFile(abs, buf);
-        else if ((await exec("cp", [img.path, abs])).code !== 0) throw Error("copy failed");
         const size = imageSize(buf) ?? { w: 320, h: 240 };
         Object.assign(img.thumbnail, { rel, abs, ...size });
       } catch {
@@ -596,61 +602,51 @@ export default class Chat extends View {
     cx.notify();
   }
 
-  addFiles(paths, cx) {
+  addFiles(source, cx) {
     const s = this.s;
     if (!s) return;
     this.input.focus();
-    cx.spawn(async (cx) => {
-      for (const src of paths) {
-        const name = src.split("/").pop();
-        const path = `${appHome()}/${CACHE}/files/${Date.now()}-${name}`;
-        // A screenshot dragged from its thumbnail is a file macOS deletes moments later.
-        if ((await exec("cp", ["-R", src, path]).catch(() => ({ code: 1 }))).code !== 0) { notify({ title: `Could not attach ${name}`, level: "error" }); continue; }
-        const a = { path, name, image: IMAGE_EXT.test(name) ? { path } : null };
-        if (a.image) this.cacheImage(a.image, cx);
-        s.attach.push(a);
+    s.preparing = (s.preparing ?? 0) + 1;
+    cx.notify();
+    cx.spawn(async cx => {
+      try {
+        const dir = `${appHome()}/${CACHE}/files`;
+        await fs.mkdir(dir, { recursive: true });
+        const prefix = `${Date.now()}-${++this.fileSeq}`;
+        const paste = `${dir}/${prefix}-clipboard.png`;
+        const paths = source === "paste" ? await pasteFiles(paste)
+          : source === "pick" ? await pickFiles({ multiple: true, prompt: "Attach" }) : source;
+        if (source === "paste" && !paths.length) {
+          notify({ title: "No image or files on the clipboard", body: "Try dropping a file or choosing one with +.", level: "warning" });
+        }
+        for (const [i, src] of (paths ?? []).entries()) {
+          const cached = src === paste || src === paste + ".jpg";
+          const name = cached ? "Clipboard image" : base(src);
+          const path = cached ? src : `${dir}/${prefix}-${i}-${name}`;
+          try {
+            if (!cached) {
+              const copy = await exec("node", ["-e", 'require("node:fs").cpSync(process.argv[1], process.argv[2], {recursive:true})', "--", src, path]);
+              if (copy.code !== 0) throw Error("Could not copy the file.");
+            }
+            const image = IMAGE_EXT.test(path) ? { path } : null;
+            if (image) this.cacheImage(image, cx);
+            s.attach.push({ path, name, image });
+          } catch {
+            notify({ title: `Could not attach ${name}`, level: "error" });
+          }
+        }
+      } catch (error) {
+        notify({ title: "Could not attach files", body: error.message, level: "error" });
+      } finally {
+        s.preparing--;
+        cx.notify();
       }
-      cx.notify();
-    });
-  }
-
-  pasted(cx) {
-    cx.spawn(async (cx) => {
-      const paths = await pasteFiles(`${appHome()}/${CACHE}/files/paste-${Date.now()}.png`);
-      if (paths.length) this.addFiles(paths, cx);
-      else notify({ title: "Nothing to paste", body: "The clipboard holds no text, image or file.", level: "warning" });
-      cx.notify();
-    });
-  }
-
-  // Reuse workspace's shared Git status when it matches; otherwise poll at most every 15s.
-  pollGit(cx, s, space, pane) {
-    const sharedGit = space?.id ? shared(SHARED.spacesGit)?.[space.id] : null;
-    if (sharedGit?.branch && (!pane?.branch || sharedGit.branch === pane.branch)) {
-      if (!gitEqual(s.git, sharedGit)) { s.git = sharedGit; cx.notify(); }
-      return;
-    }
-    if (s.gitBusy || !s.cwd || Date.now() - (s.gitAt ?? 0) < 15000) return;
-    s.gitBusy = true;
-    s.gitAt = Date.now();
-    cx.spawn(async (cx) => {
-      const location = { on: machineOf(s.address), cwd: s.cwd, timeout: 10000 };
-      const { info } = await gitStatus(exec, location).catch(() => ({}));
-      if (info?.branch === "(detached)") {
-        const head = await exec("git", ["rev-parse", "--short", "HEAD"], location).catch(() => null);
-        info.branch = head?.stdout?.trim();
-      }
-      const next = info?.branch ? info : null;
-      const changed = !gitEqual(s.git, next);
-      s.git = next;
-      s.gitBusy = false;
-      if (changed) cx.notify();
     });
   }
 
   send(cx) {
     const s = this.s;
-    if (!s) return;
+    if (!s || s.preparing) return;
     const draft = this.input.value();
     const text = draft.trim();
     const files = s.attach.map((a) => a.path);
@@ -692,15 +688,28 @@ export default class Chat extends View {
           const r = await hc(["put", address, f, "--json"]).catch(() => null);
           let landed = null;
           try { landed = JSON.parse(r?.stdout ?? "")?.path ?? null; } catch {}
-          if (r?.code !== 0 || !landed) return fail(`Could not copy ${f.split("/").pop()} to ${machineOf(address)}`);
+          if (r?.code !== 0 || !landed) return fail(`Could not copy ${base(f)} to ${machineOf(address)}`);
           paths.push(landed);
         } else paths.push(f);
       }
-      const message = [...paths.map(quote), text].filter(Boolean).join(" ");
+      const native = s.server && s.agent?.images;
+      const imagePaths = native ? paths.filter((_, i) => attach[i].image) : [];
+      const filesOnly = paths.filter((_, i) => !attach[i].image);
+      item.caption = [...filesOnly.map(quote), text].filter(Boolean).join(" ");
+      const message = native ? item.caption : [...paths.map(quote), text].filter(Boolean).join(" ");
+      item.message = message;
       if (s.server) {
         try {
           const revision = s.offset;
-          await this.rpc(s, { op: "send", text: message });
+          const { accepted } = await this.rpc(s, { op: "send", text: message, images: imagePaths });
+          if (accepted && images.length) {
+            const preview = { images, text: item.caption };
+            const echo = s.items.find(it => it.k === "user" && it.turn === accepted);
+            if (echo) Object.assign(echo, preview);
+            s.sent ??= new Map();
+            s.sent.set(accepted, preview);
+            if (s.sent.size > KEEP) s.sent.delete(s.sent.keys().next().value);
+          }
           if (revision === s.offset) s.actions = [];
           s.pending = s.pending.filter(p => p !== item);
           s.sending = false;
@@ -1037,7 +1046,7 @@ export default class Chat extends View {
       return div().id("chat-hidden");
     }
     const t = theme();
-    const { address, pane, space } = this.where();
+    const { address, pane } = this.where();
     const s = address ? this.use(address) : null;
     const agent = agents().find((a) => a.address === address);
     const status = s?.server ? (s.error ? null : s.request ? "blocked" : s.turn ? "working" : "idle")
@@ -1057,7 +1066,6 @@ export default class Chat extends View {
       if (shown && s) {
         this.input.focus();
         this.poll(cx, s);
-        this.pollGit(cx, s, space, pane);
       }
     }
     const kind = s?.kind ?? kindOf(agent?.app ?? pane?.app ?? pane?.program?.key);
@@ -1070,8 +1078,7 @@ export default class Chat extends View {
       effort: s?.chosen?.effort ?? session?.effort ?? null,
     };
     const name = s?.server ? s.agent?.name ?? "Agent" : agent?.program?.name || pane?.program?.name || KIND_NAMES[kind] || "Agent";
-    const tabName = space?.tabs?.find((c) => c.id === pane?.tab)?.name
-      ?? spaces().flatMap((x) => x.tabs ?? []).find((c) => c.id === pane?.tab)?.name;
+    const target = s?.agent ? `${name} · ${s.agent.protocol} · ${address}` : address;
 
     // The conversation: messages, and runs of tool calls grouped once per revision.
     const rows = [];
@@ -1118,26 +1125,6 @@ export default class Chat extends View {
       this.scroll.scroll_to_item(rows.length - 1);
     }
 
-    const header = h_flex().id("chat-head").h(40).flex_none().px(16).gap(10).items_center().border_b(1).border_color(t.border).text_size(12)
-      .when(Boolean((agent?.program ?? pane?.program)?.icon), (el) => el.child(icon(agent?.program ?? pane?.program, 16, t.dim)))
-      .child(div().flex_none().text_size(13).font_semibold().text_color(t.foreground).child(tabName && !/^\d+$/.test(tabName) ? tabName : name))
-      .child(div().flex_none().max_w(320).truncate().text_color(t.dim).child(shortPath(pane?.cwd ?? "", null)))
-      .when(Boolean(s?.git), (el) => el.child(h_flex().id("git").flex_none().gap(5).items_center().px(7).h(20).rounded(6).bg(t.hover).text_size(11)
-        .tooltip(`${s.git.branch}${s.git.ahead ? ` · ${s.git.ahead} to push` : ""}${s.git.behind ? ` · ${s.git.behind} to pull` : ""} · ${s.git.dirty} changed file${s.git.dirty === 1 ? "" : "s"}`)
-        .child(svg("mods/workspace-chrome/git-branch.svg").size(11).text_color(t.dim))
-        .child(div().max_w(220).truncate().text_color(t.foreground).child(s.git.branch))
-        .when(s.git.ahead > 0, (e) => e.child(div().text_color(t.accent).child(`↑${s.git.ahead}`)))
-        .when(s.git.behind > 0, (e) => e.child(div().text_color(t.ansi3 ?? t.working).child(`↓${s.git.behind}`)))
-        .when(s.git.dirty > 0, (e) => e.child(div().text_color(t.dim).child(`±${s.git.dirty}`)))))
-      .child(div().flex_1())
-      .when(Boolean(s?.agent), el => el.child(div().max_w(200).truncate().text_color(t.dim)
-        .child(tabName && !/^\d+$/.test(tabName) ? `${name} · ${s.agent.protocol}` : s.agent.protocol)))
-      .when(working, (el) => el.child(h_flex().gap(5).items_center().text_size(11).text_color(t.working)
-        .child(svg("mods/workspace-chrome/spinner.svg").size(11).spin(900)).child("Working")))
-      .when(blocked, (el) => el.child(div().flex_none().px(7).h(20).flex().items_center().rounded(6).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
-      .when(status === "done", (el) => el.child(h_flex().gap(5).items_center().text_size(11).text_color(t.done).child(div().size(7).rounded(4).bg(t.done)).child("Done")))
-      .when(Boolean(address), (el) => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.hover).text_size(10.5).text_color(t.dim).child(address)));
-
     const searching = s && !s.server && !s.path;
     const body = !address ? this.empty(t, "No chat for this tab", "Press Ctrl + ` on a tab running an agent.")
       : !terminal ? this.empty(t, "This terminal has ended", "Press Chat in the tab bar to go back.")
@@ -1156,17 +1143,20 @@ export default class Chat extends View {
             .child(s.unread ? "↓ New activity" : "↓ Latest"))));
 
     const value = this.input.value();
-    const disabled = isBlocked || Boolean(s?.server && (!s.actions?.includes("send") || s.sending || s.error));
+    const disabled = isBlocked || s?.preparing || Boolean(s?.server && (!s.actions?.includes("send") || s.sending || s.error));
     const canSend = Boolean(value.trim()) || Boolean(s?.attach?.length);
     this.lastCanSend = canSend;
     const modeName = MODES.find((m) => m.id === current.mode)?.name ?? "Ask before edits";
     const modelName = MODELS.find((m) => m.id === current.model)?.name ?? session?.model ?? "Model";
     const effortName = EFFORTS.find((e) => e.id === current.effort)?.name ?? "Effort";
-    const composer = v_flex().id("composer").w_full().on_drop((e, cx) => { if (e.paths?.length) this.addFiles(e.paths, cx); }).rounded(16).border(1).border_color(blocked ? t.blocked + "66" : t.input ?? t.border).bg(t.surface ?? t.background)
+    const composer = v_flex().id("composer").w_full().rounded(16).border(1).border_color(blocked ? t.blocked + "66" : t.input ?? t.border).bg(t.surface ?? t.background)
+      .when(Boolean(s?.attach.some(a => a.image)), el => el.child(div().px(14).pt(10).text_size(11).text_color(t.dim)
+        .child(s.agent?.images ? "Images will be sent directly" : "Images will be shared as file paths")))
+      .when(Boolean(s?.preparing), el => el.child(div().px(14).pt(10).text_size(12).text_color(t.muted).child("Preparing attachments…")))
       .when(Boolean(s?.attach?.length), (el) => el.child(h_flex().px(12).pt(10).gap(8).flex_wrap().children(s.attach.map((a, i) =>
         div().id(`att-${i}`).relative()
           .child(a.image ? this.thumb(t, `att-img-${i}`, a.image, 96, 72)
-            : div().px(10).py(7).rounded(8).bg(t.hover).text_size(11.5).text_color(t.foreground).child(a.name))
+            : div().max_w(220).truncate().tooltip(a.name).px(10).py(7).rounded(8).bg(t.hover).text_size(11.5).text_color(t.foreground).child(a.name))
           .child(div().id(`att-x-${i}`).absolute().top(-6).right(-6).size(18).rounded(9).bg(t.foreground).text_color(t.background)
             .flex().items_center().justify_center().text_size(11).cursor_pointer()
             .on_click((_e, cx) => { cx.stop_propagation(); s.attach.splice(i, 1); cx.notify(); }).child("×"))))))
@@ -1179,8 +1169,11 @@ export default class Chat extends View {
       .child(h_flex().px(8).pb(8).pt(2).gap(6).items_center()
         .child(div().id("attach").size(28).flex_none().rounded(14).flex().items_center().justify_center().text_size(17).text_color(t.muted)
           .cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip("Attach files or images (or drop them, or paste a screenshot)")
-          .on_click((_e, cx) => cx.spawn(async (cx) => { const p = await pickFiles(); if (p.length) this.addFiles(p, cx); }))
+          .on_click((_e, cx) => this.addFiles("pick", cx))
           .child("+"))
+        .child(div().id("paste-attachment").h(26).px(7).flex().items_center().rounded(7).text_size(11.5)
+          .text_color(t.muted).cursor_pointer().hover(st => st.bg(t.hover)).tooltip("Paste an image or files from the clipboard")
+          .on_click((_e, cx) => this.addFiles("paste", cx)).child("Paste"))
         .when(claude, (el) => el
           .child(this.chip(t, "mode", modeName, current))
           .child(this.chip(t, "model", modelName, current))
@@ -1188,7 +1181,8 @@ export default class Chat extends View {
         .when(!claude, (el) => el.children([s?.settings?.mode, s?.settings?.model, s?.settings?.effort].filter(Boolean).map((v, i) =>
           div().id(`info-${i}`).h(26).px(9).flex().flex_none().items_center().rounded(13).border(1).border_color(t.border)
             .text_size(11.5).text_color(t.muted).child(String(v)))))
-        .child(div().flex_1())
+        .child(div().id("chat-target").flex_1().min_w(0).truncate().text_size(11).text_color(t.dim)
+          .tooltip([target, pane?.cwd].filter(Boolean).join(" · ")).child(target ?? ""))
         .when(typeof session?.ctx === "number" || typeof session?.cache === "number", (el) => el.child(this.contextMeter(t, session)))
         .child(div().w(6).flex_none())
         .when(s?.server ? !s.error && s.actions?.includes("stop") : working, el => el.child(this.stopButton(t, s)))
@@ -1202,7 +1196,6 @@ export default class Chat extends View {
       .bg(t.background)
       .text_color(t.foreground)
       .on_drop((e, cx) => { if (e.paths?.length) this.addFiles(e.paths, cx); })
-      .child(header)
       .child(body)
       .when(Boolean(s?.error), (el) => el.child(this.row("err", div().text_size(11).text_color(t.blocked).child(`${s.server ? name : "Transcript"}: ${s.error}`))))
       .when(Boolean(terminal), (el) => el.child(h_flex().id("bottom").w_full().flex_none().justify_center().px(24).pb(16).pt(6)

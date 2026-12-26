@@ -34,21 +34,65 @@ export function imageSize(b) {
 
 export const openThing = target => openWithHost(exec, window()?.platform, target, false);
 
-export async function pickFiles() {
-  const r = await exec("osascript", ["-e", 'set fs to choose file with prompt "Attach to your message" with multiple selections allowed',
-    "-e", 'set out to ""', "-e", "repeat with f in fs", "-e", "set out to out & POSIX path of f & linefeed", "-e", "end repeat", "-e", "return out"]).catch(() => null);
-  return r?.code === 0 ? r.stdout.split("\n").map(l => l.trim()).filter(Boolean) : [];
+const WIN_PASTE = String.raw`
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Windows.Forms
+if ([Windows.Forms.Clipboard]::ContainsFileDropList()) {
+  [Windows.Forms.Clipboard]::GetFileDropList() | ForEach-Object { $_ }
+} elseif ([Windows.Forms.Clipboard]::ContainsImage()) {
+  $image = [Windows.Forms.Clipboard]::GetImage()
+  try { $image.Save($dest, [Drawing.Imaging.ImageFormat]::Png); $dest }
+  finally { $image.Dispose() }
 }
+`;
+
+const LINUX_PASTE = String.raw`
+read_clip() {
+  if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-paste >/dev/null; then
+    wl-paste --no-newline --type "$1"
+  elif command -v xclip >/dev/null; then
+    xclip -selection clipboard -out -target "$1"
+  else
+    echo "Install wl-clipboard or xclip to paste images." >&2
+    exit 2
+  fi
+}
+if read_clip image/png > "$1" && [ -s "$1" ]; then
+  printf '%s\n' "$1"
+elif read_clip image/jpeg > "$1.jpg" && [ -s "$1.jpg" ]; then
+  printf '%s.jpg\n' "$1"
+else
+  read_clip text/uri-list
+fi
+`;
 
 export async function pasteFiles(path) {
-  const img = await exec("osascript", ["-e", `set f to open for access (POSIX file "${path}") with write permission`,
-    "-e", "write (the clipboard as «class PNGf») to f", "-e", "close access f"]).catch(() => null);
-  if (img?.code === 0) return [path];
+  const platform = window()?.platform;
+  if (platform === "windows") {
+    const script = "$dest = '" + path.replaceAll("'", "''") + "'\n" + WIN_PASTE;
+    const r = await exec("powershell.exe", ["-NoProfile", "-NonInteractive", "-STA", "-Command", script]);
+    if (r.code !== 0) throw Error("Windows could not read the clipboard. Try copying the image again.");
+    return r.stdout.split(/\r?\n/).filter(Boolean);
+  }
+  if (platform === "linux") {
+    const r = await exec("sh", ["-c", LINUX_PASTE, "sh", path]);
+    if (r.code === 2) throw Error("Install wl-clipboard or xclip to paste images.");
+    if (r.code !== 0) return [];
+    return r.stdout.split(/\r?\n/).flatMap(line => {
+      if (line === path || line === path + ".jpg") return [line];
+      return line.startsWith("file:///") ? [decodeURIComponent(line.slice(7))] : [];
+    });
+  }
+  const img = await exec("osascript", ["-e", "on run argv", "-e", "set png to the clipboard as «class PNGf»",
+    "-e", "set f to open for access (POSIX file (item 1 of argv)) with write permission",
+    "-e", "write png to f", "-e", "close access f", "-e", "end run", path]);
+  if (img.code === 0) return [path];
   const files = await exec("osascript", ["-e", 'set out to ""', "-e", "try",
     "-e", "repeat with f in (the clipboard as list)", "-e", "try",
     "-e", "set out to out & POSIX path of (f as «class furl») & linefeed", "-e", "end try", "-e", "end repeat",
-    "-e", "end try", "-e", 'if out is "" then set out to POSIX path of (the clipboard as «class furl»)', "-e", "return out"]).catch(() => null);
-  return files?.code === 0 ? files.stdout.split("\n").map(l => l.trim()).filter(Boolean) : [];
+    "-e", "end try", "-e", 'if out is "" then set out to POSIX path of (the clipboard as «class furl»)', "-e", "return out"]);
+  return files.code === 0 ? files.stdout.split("\n").filter(Boolean) : [];
 }
 
 export function fence(text, lang = "") {

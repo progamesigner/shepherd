@@ -38,11 +38,15 @@ Double-click the pane name to rename it or its terminal ID to copy the address. 
 
 ## Switch between terminal and chat
 
-Click the agent icon beside the tab name or press <kbd>Ctrl</kbd> + <kbd>`</kbd> with the [default shortcut](../keys.json). The choice stays with this tab on this computer. Other clients still see the same terminal panes.
+Click the agent icon beside the tab name or press <kbd>Ctrl</kbd> + <kbd>`</kbd> with the [default shortcut](../keys.json). The choice stays with this tab on this computer. Other clients still see the same terminal panes. The toolbar shows the Chat pane’s branch and working folder when space allows. Check the terminal address beside the message box before sending.
 
 Press **Enter** to send or **Shift+Enter** for a new line. **Stop** stays available while you write the next message. If you scroll up, **New activity** takes you back to the latest update. When an agent needs an answer, choose an option in Chat or switch to the terminal if no choices appear.
 
-Chat copies remote attachments to the agent's machine before sending. If a send fails, check whether the message arrived before you try again. **Restore draft** brings back the text and attachments. If you already started typing, **Append to draft** adds them after your new text.
+Paste a screenshot with **Ctrl+V** (**Cmd+V** on macOS), drop files into Chat or choose **+** to open the system file picker. Use **Paste** to request an image or files explicitly if the clipboard also contains text. On Linux, clipboard attachments use `wl-paste` from `wl-clipboard` on Wayland or `xclip` on X11.
+
+Click an image preview to open it, or **×** to remove an attachment. You can send an image without typing a message. Chat keeps a local copy under `data/shepherd-chat/` in the app folder and copies remote attachments to the agent's machine before sending. Codex App Server and ACP agents that advertise image input receive PNG, JPEG, GIF and WebP images directly. Regular terminal sessions and text-only agents receive file paths. Chat shows which method it will use before you send.
+
+If a send fails, check whether the message arrived before you try again. **Restore draft** brings back the text and attachments. If you already started typing, **Append to draft** adds them after your new text.
 
 Chat keeps the latest 600 messages of a conversation. It remembers the unsent text and attachments of the sixteen terminals you opened most recently, and only while Herdr App is running. Send or copy a draft you care about before you cycle through more conversations or restart the app.
 
@@ -57,11 +61,11 @@ In a fresh Herdr terminal, go to the project folder and run one command. The age
 | GitHub Copilot | `shepherd chat copilot` | ACP |
 | Antigravity | `shepherd chat antigravity` | ACP |
 
-Wait for **Open Chat**, then press <kbd>Ctrl</kbd> + <kbd>`</kbd>. Check the agent and protocol in the header. You can read replies as they arrive, expand tool calls and stop the current turn. While the agent works, you can draft your next message. Send it when the turn ends. Chat does not queue it automatically.
+Wait for **Open Chat**, then press <kbd>Ctrl</kbd> + <kbd>`</kbd>. Check the agent and protocol beside the message box. You can read replies as they arrive, expand tool calls and stop the current turn. While the agent works, you can draft your next message. Send it when the turn ends. Chat does not queue it automatically.
 
 Review each permission request before choosing an option. Chat shows one-time choices and never grants permanent access. If you stop an ACP turn, Chat cancels any pending permission requests. Send becomes available again when the agent confirms the turn has ended.
 
-Chat sends text, including slash commands and attachment paths. For commands, image input or prompts that require the agent's own interface, launch its regular CLI in a separate terminal.
+Chat sends slash commands as plain text. For commands or prompts that require the agent's own interface, launch its regular CLI in a separate terminal.
 
 Return to the launching terminal and press **Ctrl+C** to end the server session. Each launch starts a fresh conversation. Chat cannot attach to a running server or resume a past server session.
 
