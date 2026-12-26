@@ -1,27 +1,51 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
 import { mockHost, View, elements } from "../support/host.mjs";
 
 const execCalls = [];
+const hcCalls = [];
 const notifications = [];
 let execResult = { code: 0, stdout: '{"ok":true}', stderr: "" };
+let hcResult = { code: 0, stdout: "", stderr: "" };
+let currentLayout = null;
+let currentValue = "";
+let inputHandlers = {};
 
 export { View };
 export const { div, h_flex, v_flex, svg, image } = elements();
-export const TextView = div, TextareaState = { new: () => ({ on() {}, set_value() {}, value: () => "", focus() {} }) }, Textarea = div, ScrollHandle = { new: () => ({}) }, Popover = div;
+export const TextView = div;
+export const TextareaState = {
+  new: () => ({
+    set_auto_grow() {},
+    on(ev, fn) { inputHandlers[ev] = fn; },
+    set_value(v) { currentValue = v; },
+    value: () => currentValue,
+    selected_range: () => ({ start: currentValue.length, end: currentValue.length }),
+    focus() {},
+  }),
+};
+export const Textarea = div, ScrollHandle = { new: () => ({ scroll_to_item() {} }) }, Popover = div;
 export const agents = () => [], terminals = () => [], panes = () => [], spaces = () => [];
-export const layout = () => null, hc = async () => ({ code: 0, stdout: "" });
+export const layout = () => currentLayout;
+export const hc = async (...args) => { hcCalls.push(args); return hcResult; };
 export const exec = async (...args) => { execCalls.push(args); return execResult; };
+export const watchFolder = async () => new Promise(() => {});
 export const theme = () => ({ background: "#111", foreground: "#eee", muted: "#999", dim: "#666", border: "#333", hover: "#222", accent: "#5b8def", blocked: "#d9649a", input: "#444" });
-export const shared = () => ({}), settings = () => ({}), window = () => ({ platform: "linux" });
+export const shared = () => ({}), settings = () => ({}), window = () => ({ platform: "linux", visible: true });
 export const home = () => "/home/user", appHome = () => "/tmp/herdr-app", nextCommand = async () => new Promise(() => {});
 export const notify = (n) => notifications.push(n), checking = () => true;
 
-let Chat;
+let Chat, readLocalJsonl, parseJsonlChunk, READER, PROGRAMS;
 
 test.before(async () => {
   const mock = mockHost(import.meta.url);
   ({ default: Chat } = await import("../../mods/shepherd-chat/main.js"));
+  ({ readLocalJsonl, parseJsonlChunk } = await import("../../mods/shepherd-chat/parser.js"));
+  ({ READER, PROGRAMS } = await import("../../mods/shepherd-chat/reader.js"));
   mock.deregister();
 });
 
@@ -40,6 +64,19 @@ test("shepherd-chat caps history at 600 items and expires evicted tool results",
   assert.equal(s.items.length, 600);
   assert.equal(s.results.has("id-0"), false);
   assert.equal(s.results.has("id-699"), true);
+});
+
+test("shepherd-chat matches agy nameless tool results in O(1) LIFO order", () => {
+  const chat = new Chat();
+  const s = { items: [], results: new Map(), open: new Set() };
+  chat.take(s, [
+    { k: "tool", id: "t1", name: "Read" },
+    { k: "tool", id: "t2", name: "Grep" },
+    { k: "result", of: null, text: "res2" },
+    { k: "result", of: null, text: "res1" },
+  ]);
+  assert.equal(s.results.get("t2").text, "res2");
+  assert.equal(s.results.get("t1").text, "res1");
 });
 
 test("shepherd-chat dispatches respond and cancel via shepherd act on the terminal machine", async () => {
@@ -74,4 +111,106 @@ test("shepherd-chat renders structured attention card from protocol v2 without s
   });
   assert.ok(card);
   assert.equal(chat.promptCard(theme(), "raccoon-sleipnir/t42", null), null);
+});
+
+test("typing normal prose only triggers a single notify when canSend flips", () => {
+  inputHandlers = {};
+  currentValue = "";
+  const chat = new Chat();
+  let notifies = 0;
+  const countCx = { spawn(fn) { fn(countCx); }, notify() { notifies++; } };
+  chat.init({}, countCx);
+  chat.use("t1");
+  notifies = 0;
+
+  const msg = "Hello agent, please optimize this hot path for native speed!";
+  for (let i = 1; i <= msg.length; i++) {
+    currentValue = msg.slice(0, i);
+    inputHandlers.change({}, countCx);
+  }
+  assert.equal(notifies, 1);
+
+  // Clearing the input flips canSend back to false: 1 more notify.
+  currentValue = "";
+  inputHandlers.change({}, countCx);
+  assert.equal(notifies, 2);
+});
+
+test("send dispatches directly via hc send without spawning shepherd act", async () => {
+  inputHandlers = {};
+  hcCalls.length = 0;
+  execCalls.length = 0;
+  const chat = new Chat();
+  chat.init({}, cx);
+  const s = chat.use("t9");
+  currentValue = "ship it";
+  s.path = "/tmp/fake.jsonl";
+  s.located = Date.now();
+  s.busy = true; // prevent poll from running in this unit test
+  chat.send(cx);
+  await new Promise((r) => setTimeout(r, 10));
+
+  assert.deepEqual(hcCalls[0], [["send", "t9", "ship it"]]);
+  assert.equal(execCalls.length, 0);
+});
+
+test("readLocalJsonl matches jq reader output across incremental appends, partial lines, and fallback fs", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "shepherd-chat-parser-"));
+  const file = path.join(dir, "claude.jsonl");
+  try {
+    const initial = [
+      JSON.stringify({ type: "permission-mode", permissionMode: "plan" }),
+      JSON.stringify({ type: "user", uuid: "u1", timestamp: "2026-12-26T00:00:00Z", message: { content: "<system-reminder>hi</system-reminder>Fix bug" } }),
+      JSON.stringify({ type: "assistant", uuid: "a1", timestamp: "2026-12-26T00:00:01Z", message: { content: [{ type: "text", text: "On it." }, { type: "tool_use", id: "tu1", name: "Bash", input: { command: "ls" } }] } }),
+      JSON.stringify({ type: "user", uuid: "u2", timestamp: "2026-12-26T00:00:02Z", message: { content: [{ type: "tool_result", tool_use_id: "tu1", is_error: false, content: "ok" }] } }),
+    ].join("\n") + "\n";
+    await fs.writeFile(file, initial);
+
+    const jsOut = await readLocalJsonl(fs, file, 0, 4000000, "claude");
+    const jqOut = JSON.parse(execFileSync("sh", ["-c", READER, "sh", file, "0", "4000000", PROGRAMS.claude], { encoding: "utf8" }));
+    assert.deepEqual(jsOut, jqOut);
+
+    // Partial trailing line must wait for its terminating newline.
+    const partial = JSON.stringify({ type: "assistant", uuid: "a2", timestamp: "2026-12-26T00:00:03Z", message: { content: [{ type: "text", text: "Done." }] } });
+    await fs.appendFile(file, partial);
+    const mid = await readLocalJsonl(fs, file, jsOut.end, 4000000, "claude");
+    assert.equal(mid.items.length, 0);
+    assert.equal(mid.end, jsOut.end);
+
+    // Completing the line yields the new item.
+    await fs.appendFile(file, "\n");
+    const inc = await readLocalJsonl(fs, file, mid.end, 4000000, "claude");
+    assert.equal(inc.items.length, 1);
+    assert.equal(inc.items[0].text, "Done.");
+
+    // Minimal fs shim (readFile only, no stat/open) produces identical results.
+    const minFs = { readFile: (p) => fs.readFile(p) };
+    const shimOut = await readLocalJsonl(minFs, file, 0, 4000000, "claude");
+    assert.equal(shimOut.items.length, jsOut.items.length + 1);
+    assert.equal(shimOut.end, inc.end);
+
+    // Truncated file triggers reset.
+    await fs.writeFile(file, "");
+    const resetOut = await readLocalJsonl(fs, file, inc.end, 4000000, "claude");
+    assert.equal(resetOut.reset, true);
+    assert.equal(resetOut.end, 0);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("parseJsonlChunk parses codex, copilot, and agy transcripts", () => {
+  const codex = parseJsonlChunk("codex", [
+    JSON.stringify({ type: "event_msg", timestamp: "t1", payload: { type: "item_completed", item: { type: "UserMessage", id: "1", content: [{ type: "text", text: "hi" }] } } }),
+    JSON.stringify({ type: "event_msg", timestamp: "t2", payload: { type: "token_count", info: { model_context_window: 1000, last_token_usage: { input_tokens: 200, cached_input_tokens: 100 } } } }),
+  ].join("\n"));
+  assert.equal(codex.length, 2);
+  assert.equal(codex[0].k, "user");
+  assert.deepEqual(codex[1], { k: "usage", ctx: 20, cache: 50 });
+
+  const copilot = parseJsonlChunk("copilot", JSON.stringify({ type: "user.message", id: "c1", timestamp: "t1", data: { content: "hello" } }));
+  assert.equal(copilot[0].text, "hello");
+
+  const agy = parseJsonlChunk("agy", JSON.stringify({ type: "USER_INPUT", step_index: 3, created_at: "t1", content: "<USER_REQUEST>\nfast chat\n</USER_REQUEST>" }));
+  assert.equal(agy[0].text, "fast chat");
 });
