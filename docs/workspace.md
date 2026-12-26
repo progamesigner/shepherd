@@ -8,6 +8,8 @@ Choose **Grouped by space** to see machines, spaces and their tabs. Each space s
 
 Choose **Priority** to sort agents by urgency. Plain terminals appear below them. In either view, click a row to focus its pane. Use the chevron in the toolbar to switch tabs in the current space or drag them into a new order.
 
+A red ⚠ means the agent needs your input. Hover over the row to see the snooze clock in the same spot. The arrow beside it expands or collapses the list of sub-agents.
+
 | To… | Do this |
 | --- | --- |
 | Keep a terminal near the top | Hover over its icon and pin it. It stays in its space too. |

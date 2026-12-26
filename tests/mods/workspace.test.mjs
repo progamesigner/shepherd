@@ -15,7 +15,8 @@ let execCalls = [];
 let execImpl = async () => ({ code: 0, stdout: "{}", stderr: "" });
 
 export { View };
-export const { div, h_flex, v_flex, svg, image } = elements();
+const labels = [];
+export const { div, h_flex, v_flex, svg, image } = elements(value => labels.push(value));
 export const Button = { new: () => div() };
 export const HoverCard = { new: () => div() };
 export const ScrollHandle = { new: () => ({ scroll_to_item() {} }) };
@@ -107,6 +108,20 @@ test("ShepherdWorkspace dispatches brand, agents, quota, tabs, pane, and menu vi
     instance.init(currentProps, cx);
     assert.ok(instance.render(cx));
   }
+});
+
+test("blocked sidebar rows use a warning icon instead of a variable-width label", () => {
+  currentAgents = [{ address: "t1", pane: "p1", tab: "tb1", status: "blocked" }];
+  currentPanes = [{ pane: "p1", tab: "tb1", terminal: "t1" }];
+  currentTerminals = [{ address: "t1", state: "live", status: "blocked", labels: {} }];
+  currentSpaces = [{ id: "s1", active: true, tabs: [{ id: "tb1", name: "work" }] }];
+  currentProps = { view: "agents" };
+  const instance = new ShepherdWorkspace();
+  instance.init(currentProps, cx);
+  labels.length = 0;
+  instance.render(cx);
+  assert.ok(!labels.includes("Needs you"), JSON.stringify(labels));
+  assert.ok(labels.includes("⚠"));
 });
 
 test("assignColors preserves colors across reorder and picks least used for new spaces", () => {

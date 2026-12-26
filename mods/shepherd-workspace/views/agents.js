@@ -184,7 +184,7 @@ export default class Agents extends View {
 
   peek(addr) { run("terminal.peek", { terminal: addr }); }
 
-  subRow(t, s, shown, compact) {
+  subRow(t, s, shown) {
     const k = s.t;
     const st = kidStatus(k, this.listed);
     const pic = icon(k.program, 14, t.foreground);
@@ -202,14 +202,14 @@ export default class Agents extends View {
       }))
       .when(Boolean(pic), el => el.child(div().mr(8).child(pic)))
       .child(div().flex_1().truncate().text_color(on ? t.foreground : t.muted).child(k.name || k.template || k.program?.name || k.address))
-      .child(this.status(t, { status: st }, compact));
+      .child(this.status(t, { status: st }));
   }
 
-  status(t, a, compact = false) {
+  status(t, a) {
     const color = t[a.status] ?? t.dim;
     if (a.status === "working") return svg("mods/workspace-chrome/spinner.svg").size(12).mx(1).flex_none().text_color(t.working).spin(900);
-    if (a.status === "blocked" && compact) return div().size(14).flex_none().rounded(4).bg(t.blocked + "26").text_size(10.5).font_bold().text_color(t.blocked).flex().items_center().justify_center().child("!");
-    if (a.status === "blocked") return div().flex_none().px(6).h(18).rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).flex().items_center().child("Needs you");
+    if (a.status === "blocked") return div().size(14).flex_none().flex().items_center().justify_center()
+      .text_size(13).text_color(t.blocked).tooltip("Needs you").child("⚠");
     if (a.status === "idle") return div().size(7).mx(3).flex_none().rounded(4).border(1.5).border_color(t.idle ?? t.dim);
     return div().size(7).mx(3).flex_none().rounded(4).bg(a.status === "done" ? color : t.dim + "00");
   }
@@ -259,7 +259,7 @@ export default class Agents extends View {
       .child(svg("mods/workspace-chrome/layers.svg").size(12).flex_none().text_color(t.dim))
       .child(div().flex_1().min_w(0).truncate().font_medium().child(/^\d+$/.test(tab.name ?? "") ? `Tab ${tab.name}` : tabLabel(tab, null)))
       .child(div().flex_none().text_size(10.5).text_color(t.dim).child(`${count} panes`))
-      .when(st && st !== "idle", el => el.child(this.status(t, { status: st }, true)));
+      .when(st && st !== "idle", el => el.child(this.status(t, { status: st })));
   }
 
   paneRow(t, ctx, { id, key, pane, tab, terminal, grouped, tooltip, focused: isFocused }) {
@@ -500,7 +500,7 @@ export default class Agents extends View {
       const r = row(a, i, subs, at, grouped, spaceGit);
       const forced = subs.some(s => kidStatus(s.t, this.listed) === "blocked");
       if (helpersFolded(a.address) && !forced) return [r];
-      return [r, ...subs.map(s => this.subRow(t, s, shown, byPriority))];
+      return [r, ...subs.map(s => this.subRow(t, s, shown))];
     };
 
     const fold = (a, subs) => {
@@ -508,12 +508,12 @@ export default class Agents extends View {
       const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
       const forced = sts.includes("blocked");
       const open = forced || !helpersFolded(a.address);
-      return div().id(`fold-${a.address}`).h(18).px(3).gap(3).flex().items_center().rounded(4).text_size(11)
+      return div().id(`fold-${a.address}`).min_w(42).flex_none().h(18).px(3).gap(3).flex().items_center().rounded(4).text_size(11)
         .text_color(open ? t.dim : (t[top] ?? t.dim))
         .when(!forced, el => el.cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => { cx.stop_propagation(); setHelpersFolded(a.address, open); cx.notify(); }))
         .when(!forced, el => el.child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none()))
-        .when(!open, el => el.child(String(subs.length)));
+        .when(!open, el => el.child(div().flex_1().text_right().child(String(subs.length))));
     };
 
     const row = (a, i, subs = [], at = "", grouped = false, spaceGit) => {
@@ -523,7 +523,7 @@ export default class Agents extends View {
         return h_flex().id(`ag-${a.address}`).mt(2).h(26).px(8).flex_none().items_center().gap(4).hover(s => s.bg(t.hover))
           .on_click(() => run("pane.focus", { pane: a.pane }))
           .child(div().flex_1().min_w(0).whitespace_nowrap().text_right().text_color(t.muted).child(String(i + 1)))
-          .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a, true)));
+          .child(h_flex().w(14).flex_none().items_center().justify_center().child(this.status(t, a)));
       }
       const idle = a.status === "idle" && !a.focused;
       const isPinned = a.pinned;
@@ -560,13 +560,13 @@ export default class Agents extends View {
         .when(hovered, el => el.child(div().absolute().right(6).top(0).bottom(0).flex().items_center()
           .child(snooze
             ? this.hoverButton(t, `wake-${hk}`, "x", "Wake now", () => this.wake(a.address))
-            : this.hoverButton(t, `snooze-${hk}`, "clock", "Snooze", () => openOverlay({
+            : this.hoverButton(t, `snooze-${hk}`, "clock", a.status === "blocked" ? "Needs you · Snooze" : "Snooze", () => openOverlay({
               mod: "shepherd-workspace", kind: "popup", width: 220, height: 150,
               props: { view: "agents", snoozeMenu: { address: a.address, status: a.status } },
             })))))
         .when(hovered && Boolean(a.address), el => el.child(this.pinOverlay(t, `ag-${hk}`, a.address, isPinned)))
-        .child(h_flex().h(20).flex_none().items_center().when(hovered, el => el.opacity(0))
-          .child(this.status(t, a, byPriority && !isPinned && !snooze)));
+        .child(h_flex().w(14).h(20).flex_none().items_center().justify_center().when(hovered, el => el.opacity(0))
+          .child(this.status(t, a)));
     };
 
     const agentPane = new Set([...list, ...snoozed].map(a => a.pane).filter(Boolean));
@@ -644,7 +644,7 @@ export default class Agents extends View {
         .when(byPriority || g.counted || !open, el => el.child(div().text_color(t.dim).child(String(g.members.length))))
         .child(div().flex_1())
         .when(!open, el => el
-          .when(!byPriority && top && top !== "idle", el => el.child(this.status(t, { status: top }, true)))
+          .when(!byPriority && top && top !== "idle", el => el.child(this.status(t, { status: top })))
           .child(svg("mods/workspace-chrome/chevron-right.svg").size(11).flex_none().text_color(t.dim)));
     };
 
