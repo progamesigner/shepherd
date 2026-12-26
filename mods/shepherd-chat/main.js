@@ -18,26 +18,36 @@ import { machineOf as rawMachineOf, localId, shortPath as formatShortPath } from
 import { hash, imageSize, openThing, pickFiles, pasteFiles, fence } from "./helpers.js";
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
-import { agents, terminals, panes, spaces, layout, hc, exec, theme, shared, settings, window, home, appHome, nextCommand, notify, checking } from "herdr";
+import { agents, terminals, panes, spaces, layout, hc, exec, watchFolder, theme, shared, settings, window, home, appHome, nextCommand, notify, checking } from "herdr";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
 import { READER, PROGRAMS, OPENCODE, LOCATE, CATALOG, SKILL_HOMES, FILES, modeOnScreen, kindOf, KIND_NAMES } from "./reader.js";
+import { readLocalJsonl } from "./parser.js";
 import { BUILTIN, MODELS, EFFORTS, MODES } from "./commands.js";
 
 const FIRST_BYTES = 4000000;
 const KEEP = 600;
 const SHOWN = 120;
-const SESSIONS = 8;
-const RELOCATE_MS = 15000;
+const SESSIONS = 16;
+const RELOCATE_MS = 60000;
+const TICK_MS = 250;
+const FAST_POLL_MS = 250;
+const IDLE_POLL_MS = 2000;
+const WATCH_SAFETY_MS = 15000;
 const CHATS = SHARED.chat;
 const CACHE = "data/shepherd-chat";
 const WIDTH = 860;
 const IMAGE_EXT = /\.(png|jpe?g|gif|webp)$/i;
 
 const machineOf = address => rawMachineOf(address) || null;
-const sleep = s => exec("sleep", [String(s)]).catch(() => {});
+const dirOf = p => { const i = p.lastIndexOf("/"); return i > 0 ? p.slice(0, i) : "/"; };
+const delay = (cx, ms) => new Promise((r) => {
+  if (cx?.timer?.after) cx.timer.after(ms, () => r());
+  else setTimeout(r, ms);
+});
 const norm = s => String(s ?? "").replace(/<\/?pasted_content[^>]*>/g, "").replace(/\s+/g, " ").trim();
 const quote = p => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`);
+const gitEqual = (a, b) => a === b || (Boolean(a && b) && a.branch === b.branch && a.ahead === b.ahead && a.behind === b.behind && a.dirty === b.dirty);
 
 let keysBound = false;
 
@@ -57,9 +67,10 @@ const TOOL_NAMES = {
   task: "Task", todowrite: "TodoWrite", update_todo: "TodoWrite",
 };
 function normTool(it) {
+  if (it._norm) return it._norm;
   const i = it.input ?? {};
   const name = TOOL_NAMES[String(it.name ?? "").toLowerCase()] ?? it.name ?? "Tool";
-  return {
+  return (it._norm = {
     ...it, name,
     input: {
       ...i,
@@ -72,11 +83,12 @@ function normTool(it) {
       pattern: i.pattern ?? i.query ?? i.Query,
       url: i.url ?? i.Url,
     },
-  };
+  });
 }
 
 // A tool call in one line: its name as people say it, and what it worked on.
 function toolTitle(raw, cwd) {
+  if (raw._title && raw._titleCwd === cwd) return raw._title;
   const it = normTool(raw);
   const i = it.input ?? {};
   const mcp = /^mcp__(.+?)__(.+)$/.exec(it.name ?? "");
@@ -93,7 +105,8 @@ function toolTitle(raw, cwd) {
     : it.name === "Task" || it.name === "Agent" ? i.description
     : it.name === "TodoWrite" ? "Update the task list"
     : firstLine(str);
-  return { name, summary: (summary ?? "").slice(0, 200) };
+  raw._titleCwd = cwd;
+  return (raw._title = { name, summary: (summary ?? "").slice(0, 200) });
 }
 
 // Edit's old and new text as removed and added lines.
@@ -112,10 +125,25 @@ function diffLines(t, input, mono) {
 }
 
 const newSession = (address) => ({
-  address, path: null, items: [], results: new Map(), offset: 0, located: 0, searched: false, error: null,
+  address, path: null, items: [], results: new Map(), unresolved: [], offset: 0, located: 0, searched: false, error: null,
   mode: null, pending: [], open: new Set(), shown: SHOWN, draft: "", attach: [], catalog: null, files: null, chosen: null,
-  follow: true,
+  follow: true, rev: 0, lastPoll: 0, lastDataAt: 0, fastUntil: 0, watching: null, repoll: false, forceLocate: false,
 });
+
+// Top-K insertion into a tiny sorted array (avoiding O(N log N) sort over 20k files).
+function insertTop(top, entry, limit, cmp) {
+  let i = top.length;
+  if (i === limit && cmp(entry, top[i - 1]) >= 0) return;
+  while (i > 0 && cmp(entry, top[i - 1]) < 0) {
+    if (i < limit) top[i] = top[i - 1];
+    i--;
+  }
+  if (i < limit) top[i] = entry;
+}
+
+const cmpFile = (a, b) => a.r - b.r || a.len - b.len;
+const cmpSlash = (a, b) => a.r - b.r || a.bi - b.bi || a.name.localeCompare(b.name);
+const BUILTIN_INDEX = BUILTIN.map((c) => ({ ...c, nameLow: c.name.toLowerCase(), descLow: (c.desc ?? "").toLowerCase(), bi: 1 }));
 
 export default class Chat extends View {
   init(_props, cx) {
@@ -124,6 +152,7 @@ export default class Chat extends View {
     this.images = new Map(); // Only in-flight thumbnails need a shared lookup.
     this.menu = null; // the / or @ completion: {type, items, sel, start}
     this.picker = null; // "mode" | "model" | "effort"
+    this.lastCanSend = false;
     this.scroll = ScrollHandle.new();
     this.input = TextareaState.new({ placeholder: "Message the agent…   / for commands and skills, @ for files", rows: 1 });
     this.input.set_auto_grow(1, 10);
@@ -148,7 +177,7 @@ export default class Chat extends View {
     }
     fs.mkdir(`${appHome()}/${CACHE}/files`, { recursive: true }).catch(() => {});
     exec("find", [`${appHome()}/${CACHE}`, "-type", "f", "-mtime", "+7", "-delete"]).catch(() => {});
-    cx.timer.every(1000, (cx) => this.tick(cx));
+    cx.timer.every(TICK_MS, (cx) => this.tick(cx));
     cx.spawn(async (cx) => {
       for (;;) {
         if ((await nextCommand()) === "focus") this.input.focus();
@@ -165,7 +194,7 @@ export default class Chat extends View {
     const tab = space?.tabs?.find((c) => c.active)?.id ?? null;
     const address = tab ? shared(CHATS)?.[tab] ?? null : null;
     const pane = address ? panes().find((p) => p.terminal === address) ?? null : null;
-    return { address, pane, tab };
+    return { address, pane, tab, space };
   }
 
   visible() {
@@ -182,6 +211,7 @@ export default class Chat extends View {
     if (this.sessions.size > SESSIONS) this.sessions.delete(this.sessions.keys().next().value);
     this.s = s;
     this.input.set_value(s.draft ?? "");
+    this.lastCanSend = Boolean((s.draft ?? "").trim()) || Boolean(s.attach.length);
     this.menu = null;
     this.picker = null;
     s.follow = true;
@@ -189,87 +219,172 @@ export default class Chat extends View {
     return s;
   }
 
-  // A hidden page does nothing: no transcript reads.
+  // Event-driven local transcript watcher: wakes in <5ms when the agent writes a line.
+  watchSession(cx, s) {
+    const path = s.path;
+    if (!path || machineOf(s.address) || s.kind === "opencode" || typeof watchFolder !== "function") return;
+    if (s.watching === path) return;
+    s.watching = path;
+    const dir = dirOf(path);
+    cx.spawn(async (cx) => {
+      try {
+        while (s.watching === path && s.path === path && this.sessions.get(s.address) === s) {
+          const changed = await watchFolder(dir);
+          if (s.watching !== path || s.path !== path || this.sessions.get(s.address) !== s) break;
+          if (!Array.isArray(changed) || changed.some((p) => p === path || p === dir)) {
+            if (this.visible() && this.s === s) {
+              if (s.busy) s.repoll = true;
+              else this.poll(cx, s);
+            } else {
+              s.lastPoll = 0;
+            }
+          }
+        }
+      } catch {
+        if (s.watching === path) s.watching = null;
+      }
+    });
+  }
+
+  // A hidden page or minimized window does nothing: no transcript reads.
   tick(cx) {
-    if (!this.visible()) return;
-    const { address } = this.where();
+    if (!this.visible() || window()?.visible === false) return;
+    const { address, pane, space } = this.where();
     if (!address) return;
     const s = this.use(address);
-    if (s.chosen && Date.now() - s.chosen.at > 30000) s.chosen = null;
-    this.poll(cx, s);
-    this.pollGit(cx, s);
+    const now = Date.now();
+    if (s.chosen && now - s.chosen.at > 30000) { s.chosen = null; cx.notify(); }
+    if (pane?.cwd && s.cwd && pane.cwd !== s.cwd) s.forceLocate = true;
+    const agent = agents().find((a) => a.address === address);
+    const working = (agent?.status ?? pane?.status) === "working";
+    const interval = !s.path ? 1000
+      : s.watching === s.path ? WATCH_SAFETY_MS
+      : (working || now < (s.fastUntil ?? 0)) ? FAST_POLL_MS
+      : IDLE_POLL_MS;
+    if (s.forceLocate || now - (s.lastPoll ?? 0) >= interval) this.poll(cx, s);
+    this.pollGit(cx, s, space, pane);
   }
 
   // Finds the session's transcript from the agent's process, then reads what is new in it.
   poll(cx, s) {
-    if (s.busy) return;
+    if (s.busy) { s.repoll = true; return; }
     s.busy = true;
+    s.lastPoll = Date.now();
     cx.spawn(async (cx) => {
       const on = machineOf(s.address);
+      let changed = false;
       try {
-        if (!s.path || Date.now() - s.located > RELOCATE_MS) {
-          s.located = Date.now();
+        const now = Date.now();
+        const needsLocate = !s.path || s.forceLocate || (now - s.located > RELOCATE_MS && now - (s.lastDataAt ?? 0) > 15000);
+        if (needsLocate) {
+          s.forceLocate = false;
+          s.located = now;
           const got = await hc(["get", s.address, "--json"]);
           const info = JSON.parse(got.stdout || "{}");
           s.cwd = info?.foreground?.cwd ?? info?.cwd ?? s.cwd;
           const kind = kindOf(info?.status?.app) ?? kindOf(info?.foreground?.name) ?? kindOf(info?.foreground?.argv?.[0]) ?? s.kind;
-          if (kind !== s.kind) Object.assign(s, { kind, path: null, catalog: null });
+          if (kind !== s.kind) { Object.assign(s, { kind, path: null, watching: null, catalog: null }); changed = true; }
           const pid = info?.foreground?.pid;
           const script = LOCATE[kind];
           const r = script && Number.isInteger(pid)
             ? await exec("sh", ["-c", script, "sh", String(pid), s.cwd ?? "", info?.status?.title ?? ""], { on, timeout: 10000 }) : null;
           const path = r?.stdout?.trim().split("\n")[0] || null;
-          s.searched = true;
-          if (path && path !== s.path) Object.assign(s, { path, items: [], results: new Map(), open: new Set(), offset: 0, shown: SHOWN, follow: true, usage: null, settings: {} });
+          if (!s.searched) { s.searched = true; changed = true; }
+          if (path && path !== s.path) {
+            Object.assign(s, {
+              path, watching: null, items: [], results: new Map(), unresolved: [], open: new Set(),
+              offset: 0, shown: SHOWN, follow: true, usage: null, settings: {}, rev: (s.rev ?? 0) + 1,
+            });
+            changed = true;
+          }
           if (!s.path) return;
+          this.watchSession(cx, s);
         }
         const path = s.path;
-        const r = s.kind === "opencode"
-          ? await exec("python3", ["-I", "-c", OPENCODE, ...path.split("\t"), String(s.offset)], { on, timeout: 20000 })
-          : await exec("sh", ["-c", READER, "sh", path, String(s.offset), String(FIRST_BYTES), PROGRAMS[s.kind]], { on, timeout: 20000 });
+        let out = null;
+        if (!on && s.kind !== "opencode") {
+          out = await readLocalJsonl(fs, path, s.offset, FIRST_BYTES, s.kind).catch(() => null);
+        }
+        if (!out) {
+          const r = s.kind === "opencode"
+            ? await exec("python3", ["-I", "-c", OPENCODE, ...path.split("\t"), String(s.offset)], { on, timeout: 20000 })
+            : await exec("sh", ["-c", READER, "sh", path, String(s.offset), String(FIRST_BYTES), PROGRAMS[s.kind]], { on, timeout: 20000 });
+          if (path !== s.path) return;
+          out = JSON.parse(r.stdout || "{}");
+        }
         if (path !== s.path) return;
-        const out = JSON.parse(r.stdout || "{}");
         if (out.error) throw Error(out.error);
-        if (out.reset) { s.items = []; s.results.clear(); s.open.clear(); }
+        if (out.reset && (s.items.length || s.results.size)) {
+          s.items = []; s.results.clear(); s.unresolved = []; s.open.clear();
+          s.rev = (s.rev ?? 0) + 1;
+          changed = true;
+        }
         s.offset = out.end ?? s.offset;
-        s.error = null;
-        if (out.items?.length) this.take(s, out.items, cx);
+        if (s.error) { s.error = null; changed = true; }
+        if (out.items?.length) {
+          s.lastDataAt = Date.now();
+          this.take(s, out.items, cx);
+          changed = true;
+        }
       } catch (error) {
-        s.error = String(error?.message ?? error).split("\n")[0].slice(0, 200);
+        const msg = String(error?.message ?? error).split("\n")[0].slice(0, 200);
+        if (s.error !== msg) { s.error = msg; changed = true; }
       } finally {
         s.busy = false;
-        cx.notify();
+        if (changed) cx.notify();
+        if (s.repoll && this.visible() && this.s === s) {
+          s.repoll = false;
+          this.poll(cx, s);
+        }
       }
     });
   }
 
   take(s, items, cx) {
-    for (const it of items) {
+    const unresolved = s.unresolved ?? (s.unresolved = []);
+    const pending = s.pending ?? (s.pending = []);
+    for (let idx = 0; idx < items.length; idx++) {
+      const it = items[idx];
       if (it.k === "mode") { s.mode = it.mode; continue; }
       if (it.k === "settings") { s.settings = { ...(s.settings ?? {}), ...Object.fromEntries(Object.entries(it).filter(([k, v]) => k !== "k" && v != null)) }; continue; }
       if (it.k === "usage") { s.usage = it; continue; }
-      for (const img of it.images ?? []) this.cacheImage(img, cx);
+      if (it.images?.length) for (const img of it.images) this.cacheImage(img, cx);
       if (it.k === "result") {
-        // agy names no call: its result goes to the latest call still without one.
-        const of = it.of ?? s.items.findLast(x => x.k === "tool" && !s.results.get(x.id))?.id;
-        if (s.results.has(of)) s.results.set(of, it);
+        // agy names no call: pop the most recent unresolved tool call in O(1).
+        let of = it.of;
+        if (of == null) {
+          while (unresolved.length) {
+            const cand = unresolved.pop();
+            if (s.results.has(cand) && s.results.get(cand) === null) { of = cand; break; }
+          }
+        }
+        if (of != null && s.results.has(of)) s.results.set(of, it);
         continue;
       }
-      if (it.k === "user" && s.pending.length) {
+      if (it.k === "user" && pending.length) {
         const n = norm(it.text);
-        let i = s.pending.findIndex((p) => n && (n === norm(p.text) || n.includes(norm(p.text)) || norm(p.text).includes(n)));
-        if (i < 0 && Date.parse(it.ts) >= s.pending[0].at - 5000) i = 0;
-        if (i >= 0) s.pending.splice(i, 1);
+        let i = pending.findIndex((p) => n && (n === norm(p.text) || n.includes(norm(p.text)) || norm(p.text).includes(n)));
+        if (i < 0 && Date.parse(it.ts) >= pending[0].at - 5000) i = 0;
+        if (i >= 0) pending.splice(i, 1);
       }
-      if (it.k === "tool") s.results.set(it.id, null);
+      if (it.k === "tool") {
+        s.results.set(it.id, null);
+        unresolved.push(it.id);
+      }
       s.items.push(it);
     }
-    if (s.items.length > KEEP) for (const it of s.items.splice(0, s.items.length - KEEP)) {
-      if (it.k !== "tool") continue;
-      s.results.delete(it.id);
-      s.open.delete(it.id);
-      s.open.delete(`grp-${it.id}`);
+    if (s.items.length > KEEP) {
+      for (const it of s.items.splice(0, s.items.length - KEEP)) {
+        if (it.k !== "tool") continue;
+        s.results.delete(it.id);
+        s.open.delete(it.id);
+        s.open.delete(`grp-${it.id}`);
+      }
     }
+    if (unresolved.length > KEEP * 2) {
+      s.unresolved = unresolved.filter((id) => s.results.has(id) && s.results.get(id) === null);
+    }
+    s.rev = (s.rev ?? 0) + 1;
     if (s.follow && s === this.s) this.scrollDown = true;
   }
 
@@ -342,34 +457,53 @@ export default class Chat extends View {
   // ---- composing ----
 
   // The / or @ word at the cursor, and what it could become.
+  // Only notifies GPUI when completion opens/updates or the Send button state flips.
   complete(cx) {
     const s = this.s;
     if (!s) return;
     const value = this.input.value();
+    const canSend = Boolean(value.trim()) || Boolean(s.attach.length);
+    const canSendChanged = canSend !== this.lastCanSend;
+    this.lastCanSend = canSend;
+    const hadMenu = Boolean(this.menu);
     const cursor = Math.min(value.length, this.input.selected_range()?.start ?? value.length);
     const before = value.slice(0, cursor);
     const slash = /^\/(\S*)$/.exec(before);
-    const at = /(?:^|\s)@([^\s@]*)$/.exec(before);
+    const at = !slash && before.includes("@") ? /(?:^|\s)@([^\s@]*)$/.exec(before) : null;
     if (slash) {
       if (!s.catalog) this.loadCatalog(cx, s);
       const q = slash[1].toLowerCase();
-      const all = [...(s.catalog ?? []), ...(s.kind === "claude" ? BUILTIN : [])];
       const seen = new Set();
-      const items = all.filter((c) => !seen.has(c.name) && seen.add(c.name))
-        .map((c) => ({ c, r: c.name.toLowerCase().startsWith(q) ? 0 : c.name.toLowerCase().includes(q) ? 1 : (c.desc ?? "").toLowerCase().includes(q) && q ? 2 : -1 }))
-        .filter((x) => x.r >= 0).sort((a, b) => a.r - b.r || (a.c.kind === "builtin") - (b.c.kind === "builtin") || a.c.name.localeCompare(b.c.name))
-        .slice(0, 8).map((x) => ({ ...x.c, type: "slash" }));
-      this.menu = { type: "slash", items, sel: Math.min(this.menu?.type === "slash" ? this.menu.sel : 0, Math.max(0, items.length - 1)), start: 0, cursor, loading: !s.catalog };
+      const top = [];
+      const scan = (list) => {
+        for (let i = 0; i < list.length; i++) {
+          const c = list[i];
+          if (seen.has(c.name)) continue;
+          seen.add(c.name);
+          const r = c.nameLow.startsWith(q) ? 0 : c.nameLow.includes(q) ? 1 : (q && c.descLow.includes(q)) ? 2 : -1;
+          if (r >= 0) insertTop(top, { ...c, r, type: "slash" }, 8, cmpSlash);
+        }
+      };
+      if (s.catalog) scan(s.catalog);
+      if (s.kind === "claude") scan(BUILTIN_INDEX);
+      this.menu = { type: "slash", items: top, sel: Math.min(this.menu?.type === "slash" ? this.menu.sel : 0, Math.max(0, top.length - 1)), start: 0, cursor, loading: !s.catalog };
+      cx.notify();
     } else if (at) {
       if (!s.files) this.loadFiles(cx, s);
       const q = at[1].toLowerCase();
-      const items = (s.files ?? []).map((p) => {
-        const base = p.slice(p.lastIndexOf("/") + 1).toLowerCase(), low = p.toLowerCase();
-        return { p, r: !q ? 3 : base.startsWith(q) ? 0 : base.includes(q) ? 1 : low.includes(q) ? 2 : -1 };
-      }).filter((x) => x.r >= 0).sort((a, b) => a.r - b.r || a.p.length - b.p.length).slice(0, 8).map((x) => ({ type: "file", name: x.p }));
-      this.menu = { type: "file", items, sel: Math.min(this.menu?.type === "file" ? this.menu.sel : 0, Math.max(0, items.length - 1)), start: cursor - at[1].length - 1, cursor, loading: !s.files };
-    } else this.menu = null;
-    cx.notify();
+      const files = s.files ?? [];
+      const top = [];
+      for (let i = 0; i < files.length; i++) {
+        const f = files[i];
+        const r = !q ? 3 : f.base.startsWith(q) ? 0 : f.base.includes(q) ? 1 : f.low.includes(q) ? 2 : -1;
+        if (r >= 0) insertTop(top, { type: "file", name: f.p, r, len: f.p.length }, 8, cmpFile);
+      }
+      this.menu = { type: "file", items: top, sel: Math.min(this.menu?.type === "file" ? this.menu.sel : 0, Math.max(0, top.length - 1)), start: cursor - at[1].length - 1, cursor, loading: !s.files };
+      cx.notify();
+    } else {
+      this.menu = null;
+      if (hadMenu || canSendChanged) cx.notify();
+    }
   }
 
   loadCatalog(cx, s) {
@@ -379,11 +513,11 @@ export default class Chat extends View {
       const r = await exec("sh", ["-c", CATALOG, "sh", s.cwd ?? ".", ...(SKILL_HOMES[s.kind] ?? [])], { on: machineOf(s.address), timeout: 15000 }).catch(() => null);
       s.catalog = (r?.stdout ?? "").split("\n").filter(Boolean).map((l) => {
         const [kind, name, desc] = l.split("\t");
-        return { kind, name, desc };
+        return { kind, name, desc, nameLow: (name ?? "").toLowerCase(), descLow: (desc ?? "").toLowerCase(), bi: kind === "builtin" ? 1 : 0 };
       });
       s.catalogBusy = false;
       if (this.menu?.type === "slash") this.complete(cx);
-      cx.notify();
+      else cx.notify();
     });
   }
 
@@ -392,10 +526,12 @@ export default class Chat extends View {
     s.filesBusy = true;
     cx.spawn(async (cx) => {
       const r = await exec("sh", ["-c", FILES, "sh", s.cwd ?? "."], { on: machineOf(s.address), timeout: 15000 }).catch(() => null);
-      s.files = (r?.stdout ?? "").split("\n").filter(Boolean);
+      s.files = (r?.stdout ?? "").split("\n").filter(Boolean).map((p) => ({
+        p, low: p.toLowerCase(), base: p.slice(p.lastIndexOf("/") + 1).toLowerCase(),
+      }));
       s.filesBusy = false;
       if (this.menu?.type === "file") this.complete(cx);
-      cx.notify();
+      else cx.notify();
     });
   }
 
@@ -444,9 +580,14 @@ export default class Chat extends View {
     });
   }
 
-  // The conversation's git state, asked on the agent's machine at most every 10 seconds.
-  pollGit(cx, s) {
-    if (s.gitBusy || !s.cwd || Date.now() - (s.gitAt ?? 0) < 10000) return;
+  // Reuse workspace's shared Git status when it matches; otherwise poll at most every 15s.
+  pollGit(cx, s, space, pane) {
+    const sharedGit = space?.id ? shared(SHARED.spacesGit)?.[space.id] : null;
+    if (sharedGit?.branch && (!pane?.branch || sharedGit.branch === pane.branch)) {
+      if (!gitEqual(s.git, sharedGit)) { s.git = sharedGit; cx.notify(); }
+      return;
+    }
+    if (s.gitBusy || !s.cwd || Date.now() - (s.gitAt ?? 0) < 15000) return;
     s.gitBusy = true;
     s.gitAt = Date.now();
     cx.spawn(async (cx) => {
@@ -456,9 +597,11 @@ export default class Chat extends View {
         const head = await exec("git", ["rev-parse", "--short", "HEAD"], location).catch(() => null);
         info.branch = head?.stdout?.trim();
       }
-      s.git = info?.branch ? info : null;
+      const next = info?.branch ? info : null;
+      const changed = !gitEqual(s.git, next);
+      s.git = next;
       s.gitBusy = false;
-      cx.notify();
+      if (changed) cx.notify();
     });
   }
 
@@ -476,11 +619,14 @@ export default class Chat extends View {
     }
     const images = s.attach.filter((a) => a.image).map((a) => a.image);
     this.input.set_value("");
+    this.lastCanSend = false;
     s.attach = [];
     this.menu = null;
     const item = { k: "user", id: `pending-${Date.now()}`, text, images, at: Date.now(), pending: true };
-    if (!/^\//.test(text)) s.pending.push(item);
+    if (!/^\//.test(text)) { s.pending.push(item); s.rev = (s.rev ?? 0) + 1; }
+    else if (/^\/(clear|resume)\b/.test(text)) s.forceLocate = true;
     s.follow = true;
+    s.fastUntil = Date.now() + 6000;
     this.scrollDown = true;
     cx.spawn(async (cx) => {
       const paths = [];
@@ -494,9 +640,14 @@ export default class Chat extends View {
         } else paths.push(f);
       }
       const message = [...paths.map(quote), text].filter(Boolean).join(" ");
-      const r = await this.act(address, ["prompt", message]);
-      if (r.code !== 0) item.failed = (r.stderr || r.stdout || "not sent").split("\n")[0].slice(0, 160);
-      cx.notify();
+      // Direct hc send avoids booting Node.js through `shepherd act prompt`.
+      const r = await hc(["send", address, message]).catch((e) => ({ code: 1, stdout: "", stderr: String(e) }));
+      if (r.code !== 0) {
+        item.failed = (r.stderr || r.stdout || "not sent").split("\n")[0].slice(0, 160);
+        cx.notify();
+      } else {
+        this.poll(cx, s);
+      }
     });
     cx.notify();
   }
@@ -529,7 +680,7 @@ export default class Chat extends View {
       try {
         const r = await hc(["send", s.address, `/${kind} ${id}`]);
         if (r.code !== 0) throw Error(r.stderr || r.stdout);
-        await sleep(1.5);
+        await delay(cx, 1500);
       } catch (e) {
         notify({ title: `Could not set the ${kind}`, body: String(e?.message ?? e).slice(0, 160), level: "error" });
         s.chosen = null;
@@ -554,7 +705,7 @@ export default class Chat extends View {
         now = modeOnScreen(screen.split("\n").filter((l) => l.trim()).slice(-4).join("\n"));
         if (now === id) break;
         await hc(["keys", s.address, "shift+tab"]).catch(() => {});
-        await sleep(0.4);
+        await delay(cx, 400);
       }
       if (now !== id) notify({ title: "That mode isn't available", body: "Claude Code offers it only when started with it.", level: "warning" });
       s.mode = now;
@@ -721,7 +872,7 @@ export default class Chat extends View {
     return Popover.new(`pop-${kind}`).anchor("bottom_left").open(open)
       .on_open_change((on, cx) => { this.picker = on ? kind : this.picker === kind ? null : this.picker; if (on) this.menu = null; cx.notify(); })
       .trigger(trigger)
-      .content(this.pickerPanel(t, current, kind));
+      .content(open ? this.pickerPanel(t, current, kind) : div());
   }
 
   // How full the context is, as the quota's bars draw it, and how much of the prompt the cache served.
@@ -764,8 +915,12 @@ export default class Chat extends View {
   }
 
   render(cx) {
+    if (!this.visible()) {
+      this.focusedFor = null;
+      return div().id("chat-hidden");
+    }
     const t = theme();
-    const { address, pane } = this.where();
+    const { address, pane, space } = this.where();
     const s = address ? this.use(address) : null;
     const agent = agents().find((a) => a.address === address);
     const status = agent?.status ?? pane?.status ?? null;
@@ -777,11 +932,15 @@ export default class Chat extends View {
     const attention = act?.phase === "blocked" ? act.attention : null;
     const actText = act && act.phase !== "idle" ? summarizeActivity(act) : null;
     const isBlocked = blocked || Boolean(attention);
-    // Shown again, or for another terminal: the keyboard comes here, once.
-    const shown = this.visible() && address ? address : null;
+    // Shown again, or for another terminal: focus and sync immediately.
+    const shown = address || null;
     if (shown !== this.focusedFor && !checking()) {
       this.focusedFor = shown;
-      if (shown) cx.timer.after(50, (cx) => { this.input.focus(); this.tick(cx); cx.notify(); });
+      if (shown && s) {
+        this.input.focus();
+        this.poll(cx, s);
+        this.pollGit(cx, s, space, pane);
+      }
     }
     const kind = s?.kind ?? kindOf(agent?.app ?? pane?.app ?? pane?.program?.key);
     const claude = kind === "claude";
@@ -793,30 +952,43 @@ export default class Chat extends View {
       effort: s?.chosen?.effort ?? session?.effort ?? null,
     };
     const name = agent?.program?.name || pane?.program?.name || KIND_NAMES[kind] || "Agent";
-    const tabName = spaces().flatMap((x) => x.tabs ?? []).find((c) => c.id === pane?.tab)?.name;
+    const tabName = space?.tabs?.find((c) => c.id === pane?.tab)?.name
+      ?? spaces().flatMap((x) => x.tabs ?? []).find((c) => c.id === pane?.tab)?.name;
 
-    // The conversation: messages, and runs of tool calls as one line each.
+    // The conversation: messages, and runs of tool calls grouped once per revision.
     const rows = [];
     if (s) {
-      const list = [...s.items, ...s.pending];
-      const from = Math.max(0, list.length - s.shown);
+      const total = s.items.length + s.pending.length;
+      const from = Math.max(0, total - s.shown);
       if (from > 0) rows.push(this.row("earlier", h_flex().justify_center()
         .child(div().id("earlier-btn").px(12).h(26).flex().items_center().rounded(13).border(1).border_color(t.border).text_size(11.5).text_color(t.muted)
           .cursor_pointer().hover((st) => st.bg(t.hover))
-          .on_click((_e, cx) => { s.shown += SHOWN; cx.notify(); })
+          .on_click((_e, cx) => { s.shown += SHOWN; s.rev = (s.rev ?? 0) + 1; cx.notify(); })
           .child(`Show ${Math.min(from, SHOWN)} earlier`))));
-      const shownList = list.slice(from);
-      for (let i = 0; i < shownList.length; i++) {
-        const it = shownList[i];
-        if (it.k === "tool") {
-          const tools = [it];
-          while (shownList[i + 1]?.k === "tool") tools.push(shownList[++i]);
-          const last = i === shownList.length - 1;
-          rows.push(this.row(`g-${tools[0].id}`, this.toolGroup(t, `grp-${tools[0].id}`, tools, pane?.cwd, working, mono, last)));
-        } else if (it.k === "user") rows.push(this.row(`r-${it.id}`, this.userBubble(t, it)));
-        else if (it.k === "note") rows.push(this.row(`r-${it.id}`, h_flex().gap(8).items_start().px(10).py(6).rounded(8).bg(t.blocked + "14")
-          .text_size(12).text_color(t.blocked).child(div().flex_none().child("⚠")).child(div().flex_1().min_w(0).child(it.text))));
-        else rows.push(this.row(`r-${it.id}`, this.markdown(t, `am-${it.id}`, it.text)));
+      if (!s.groupsCache || s.groupsCache.rev !== s.rev || s.groupsCache.shown !== s.shown) {
+        const list = s.pending.length ? [...s.items, ...s.pending] : s.items;
+        const shownList = from > 0 ? list.slice(from) : list;
+        const groups = [];
+        for (let i = 0; i < shownList.length; i++) {
+          const it = shownList[i];
+          if (it.k === "tool") {
+            const tools = [it];
+            while (shownList[i + 1]?.k === "tool") tools.push(shownList[++i]);
+            groups.push({ k: "tools", id: tools[0].id, tools, last: i === shownList.length - 1 });
+          } else {
+            groups.push(it);
+          }
+        }
+        s.groupsCache = { rev: s.rev, shown: s.shown, groups };
+      }
+      const groups = s.groupsCache.groups;
+      for (let i = 0; i < groups.length; i++) {
+        const g = groups[i];
+        if (g.k === "tools") rows.push(this.row(`g-${g.id}`, this.toolGroup(t, `grp-${g.id}`, g.tools, pane?.cwd, working, mono, g.last)));
+        else if (g.k === "user") rows.push(this.row(`r-${g.id}`, this.userBubble(t, g)));
+        else if (g.k === "note") rows.push(this.row(`r-${g.id}`, h_flex().gap(8).items_start().px(10).py(6).rounded(8).bg(t.blocked + "14")
+          .text_size(12).text_color(t.blocked).child(div().flex_none().child("⚠")).child(div().flex_1().min_w(0).child(g.text))));
+        else rows.push(this.row(`r-${g.id}`, this.markdown(t, `am-${g.id}`, g.text)));
       }
       if (working) rows.push(this.row("working", h_flex().gap(8).items_center().text_size(12).text_color(t.muted)
         .child(div().text_color(t.working).frames(["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"], 80))
@@ -863,6 +1035,7 @@ export default class Chat extends View {
 
     const value = this.input.value();
     const canSend = Boolean(value.trim()) || Boolean(s?.attach?.length);
+    this.lastCanSend = canSend;
     const modeName = MODES.find((m) => m.id === current.mode)?.name ?? "Ask before edits";
     const modelName = MODELS.find((m) => m.id === current.model)?.name ?? session?.model ?? "Model";
     const effortName = EFFORTS.find((e) => e.id === current.effort)?.name ?? "Effort";

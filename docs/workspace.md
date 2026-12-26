@@ -40,7 +40,7 @@ Double-click the pane name to rename it or its terminal ID to copy the address. 
 
 Click the agent icon beside the tab name or press <kbd>Ctrl</kbd> + <kbd>`</kbd> with the [default shortcut](../keys.json). The choice stays with this tab on this computer. Other clients still see the same terminal panes.
 
-Chat reads the agent's transcript on its machine. Type a message or answer a question from the agent. Sending an attachment to a remote agent copies the file to its machine first. Chat keeps the latest 600 messages of a conversation. It remembers the unsent text and attachments of the eight terminals you opened most recently, and only while Herdr App is running. Send or copy a draft you care about before you cycle through more conversations or restart the app.
+Chat reads the agent's transcript on its machine. Type a message or answer a question from the agent. Sending an attachment to a remote agent copies the file to its machine first. Chat keeps the latest 600 messages of a conversation. It remembers the unsent text and attachments of the sixteen terminals you opened most recently, and only while Herdr App is running. Send or copy a draft you care about before you cycle through more conversations or restart the app.
 
 ## Inspect a project
 
