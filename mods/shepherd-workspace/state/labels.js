@@ -115,26 +115,16 @@ export class LabelReconciler {
 
   collectTabNameRequests(allTerminals, allPanes, allSpaces) {
     if (!allTerminals.some(t => TAB_NAME_LABELS.some(key => t.labels?.[key]))) return new Map();
-    const terminalByAddress = new Map(allTerminals.map(terminal => [terminal.address, terminal]));
     const paneByTerminal = new Map(allPanes.filter(pane => pane.terminal).map(pane => [pane.terminal, pane]));
     const tabsByID = new Map(allSpaces.flatMap(space => space.tabs ?? []).map(tab => [tab.id, tab]));
-    const paneFor = terminal => {
-      const seen = new Set();
-      let current = terminal;
-      while (current?.address && !seen.has(current.address)) {
-        const pane = paneByTerminal.get(current.address);
-        if (pane) return pane;
-        seen.add(current.address);
-        current = terminalByAddress.get(current.parent);
-      }
-      return null;
-    };
     const requestsByTab = new Map();
     for (const terminal of allTerminals) {
+      if (terminal.state === "finished") continue;
       const keys = TAB_NAME_LABELS.filter(key => typeof terminal.labels?.[key] === "string" && terminal.labels[key] !== "");
       const name = keys.map(key => oneLine(terminal.labels[key])).find(Boolean);
       if (!name) continue;
-      const pane = paneFor(terminal);
+      // Only pane terminals rename their tab; background children are ignored.
+      const pane = paneByTerminal.get(terminal.address);
       const tab = pane && tabsByID.get(pane.tab);
       if (!tab) continue;
       const group = requestsByTab.get(tab.id) ?? { tab, requests: [] };

@@ -5,6 +5,8 @@ import { mockHost, View, elements, clicks } from "../support/host.mjs";
 const store = new Map();
 const commands = [];
 const overlays = [];
+const notifications = [];
+const hcCalls = [];
 let currentSpaces = [];
 let currentPanes = [];
 let currentTerminals = [];
@@ -45,13 +47,13 @@ export const keys = () => [];
 export const run = (cmd, args) => commands.push([cmd, args]);
 export const openOverlay = opts => overlays.push(opts);
 export const closeOverlay = () => {};
-export const notify = () => {};
-export const hc = async () => ({ code: 0, stdout: '{"machines":[]}', stderr: "" });
+export const notify = opts => notifications.push(opts);
+export const hc = async args => { hcCalls.push(args); return { code: 0, stdout: '{"machines":[]}', stderr: "" }; };
 export const exec = async (...args) => { execCalls.push(args); return execImpl(...args); };
 export const watchFolder = async () => [];
 export const nextCommand = async () => new Promise(() => {});
 
-let ShepherdWorkspace, assignColors, Usage, entries, panelItems;
+let ShepherdWorkspace, assignColors, Usage, entries, panelItems, LabelReconciler;
 
 test.before(async () => {
   const mock = mockHost(import.meta.url);
@@ -59,6 +61,7 @@ test.before(async () => {
   ({ assignColors } = await import("../../mods/shepherd-workspace/state/spaces.js"));
   ({ Usage, entries } = await import("../../mods/shepherd-workspace/state/usage.js"));
   ({ panelItems } = await import("../../mods/shepherd-workspace/state/panels.js"));
+  ({ LabelReconciler } = await import("../../mods/shepherd-workspace/state/labels.js"));
   mock.deregister();
 });
 
@@ -169,4 +172,64 @@ test("panelItems respects layout stack order and custom labels", () => {
     { id: "project", title: "Project", icon: "folder.svg" },
     { id: "preview", title: "Preview", icon: "mods/workspace-chrome/monitor.svg" },
   ]);
+});
+
+test("LabelReconciler ignores shepherd.tab-name on background children and finished terminals", async () => {
+  commands.length = 0;
+  notifications.length = 0;
+  hcCalls.length = 0;
+  const labels = new LabelReconciler();
+  const sp = [{ id: "s1", name: "hq", tabs: [{ id: "tb1", name: "Muninn inventory" }, { id: "tb2", name: "2" }] }];
+  const ps = [{ pane: "p1", tab: "tb1", terminal: "t1" }, { pane: "p2", tab: "tb2", terminal: "t4" }];
+  const ts = [
+    { address: "t1", state: "live", labels: {} },
+    { address: "t2", state: "live", parent: "t1", labels: { "shepherd.tab-name": "Slice 0" } },
+    { address: "t3", state: "live", parent: "t1", labels: { "shepherd.tab-name": "Slice 1" } },
+    { address: "t4", state: "finished", labels: { "shepherd.tab-name": "Old task" } },
+  ];
+
+  labels.observe(cx, ts, ps, sp);
+  await new Promise(r => setTimeout(r, 10));
+
+  assert.deepEqual(notifications, []);
+  assert.deepEqual(commands, []);
+  assert.deepEqual(hcCalls, []);
+});
+
+test("LabelReconciler renames tab for direct pane terminal, clears label, and warns on split-pane conflict", async () => {
+  commands.length = 0;
+  notifications.length = 0;
+  hcCalls.length = 0;
+  const labels = new LabelReconciler();
+  const sp = [{ id: "s1", name: "hq", tabs: [{ id: "tb1", name: "1" }] }];
+  const ps = [{ pane: "p1", tab: "tb1", terminal: "t1" }];
+  const ts = [
+    { address: "t1", state: "live", labels: { "shepherd.tab-name": "Debug" } },
+    { address: "t2", state: "live", parent: "t1", labels: { "shepherd.tab-name": "Child task" } },
+  ];
+
+  labels.observe(cx, ts, ps, sp);
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(commands, [["tab.rename", { id: "tb1", name: "Debug" }]]);
+  assert.deepEqual(notifications, []);
+
+  // Once Herdr applies the rename, Shepherd clears the label from the pane terminal only.
+  sp[0].tabs[0].name = "Debug";
+  labels.observe(cx, ts, ps, sp);
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(hcCalls, [["label", "t1", "shepherd.tab-name="]]);
+
+  // Two direct pane terminals in the same split tab requesting different names still warn.
+  const splitPanes = [
+    { pane: "p1", tab: "tb1", terminal: "t1" },
+    { pane: "p2", tab: "tb1", terminal: "t5" },
+  ];
+  const splitTerms = [
+    { address: "t1", state: "live", labels: { "shepherd.tab-name": "Alpha" } },
+    { address: "t5", state: "live", labels: { "shepherd.tab-name": "Beta" } },
+  ];
+  labels.observe(cx, splitTerms, splitPanes, sp);
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(notifications.length, 1);
+  assert.match(notifications[0].body, /Conflicting shepherd\.tab-name requests/);
 });

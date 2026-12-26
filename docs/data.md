@@ -10,7 +10,7 @@ Terminal labels travel with each terminal through `herdr-core`. `label(terminal,
 
 | Label | Writer | Value |
 | --- | --- | --- |
-| `shepherd.tab-name` | Agent or script | Short tab name (up to 80 chars), cleared after renaming. `herdr.tab-name` is also honored. |
+| `shepherd.tab-name` | Agent or script | Short tab name (up to 80 chars) on a live pane terminal, cleared after renaming; background children are ignored. `herdr.tab-name` is also honored. |
 | `shepherd.space-name` | Launch script | Target space name on that machine; Shepherd finds or creates it, sets `herdr.space`, and clears the label. |
 | `shepherd.pane-name` | User or agent | Pane label shown after the tab name. Set empty to clear. |
 | `shepherd.badge` | Menu or script | Plain text (up to 24 chars) or `{"text":"Review","color":"#6699cc","url":"https://example.com"}`. |
