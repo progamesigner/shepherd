@@ -23,11 +23,14 @@ export const KIND_NAMES = { claude: "Claude Code", codex: "Codex", copilot: "Cop
 // Whole new lines of a JSONL file through a jq program:  <file> <offset> <max bytes first> <program>
 const TAIL = String.raw`
 f=$1; since=$2; max=$3; prog=$4
-command -v jq >/dev/null 2>&1 || { printf '{"error":"jq is not installed"}\n'; exit 0; }
 [ -r "$f" ] || { printf '{"error":"the transcript cannot be read"}\n'; exit 0; }
-size=$(wc -c < "$f" | tr -d ' ')
+size=$(stat -c%s "$f" 2>/dev/null || stat -f%z "$f" 2>/dev/null || wc -c < "$f" | tr -d ' ')
 reset=false
 if [ "$since" -gt "$size" ]; then since=0; reset=true; fi
+if [ "$size" -le "$since" ]; then
+  printf '{"end":%s,"reset":%s,"items":[]}\n' "$since" "$reset"; exit 0
+fi
+command -v jq >/dev/null 2>&1 || { printf '{"error":"jq is not installed"}\n'; exit 0; }
 # Only whole lines: a line still being written waits for the next read.
 end=$size
 if [ "$size" -gt 0 ] && [ "$(tail -c 1 "$f" | od -An -c | tr -d ' ')" != '\n' ]; then
