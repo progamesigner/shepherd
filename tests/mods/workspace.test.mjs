@@ -127,7 +127,7 @@ test("blocked sidebar rows use a warning icon instead of a variable-width label"
   assert.ok(labels.includes("⚠"));
 });
 
-test("folded sub-agent control places the count before the chevron and aligns right", () => {
+test("sub-agent button releases the count space when expanded", () => {
   globalThis.localStorage.setItem("helpers.folded", JSON.stringify({ t1: true }));
   currentAgents = [{ address: "t1", pane: "p1", tab: "tb1", status: "idle" }];
   currentPanes = [{ pane: "p1", tab: "tb1", terminal: "t1" }];
@@ -144,11 +144,20 @@ test("folded sub-agent control places the count before the chevron and aligns ri
   instance.render(cx);
   const foldNode = nodes.get("fold-t1");
   assert.ok(foldNode);
+  assert.ok(foldNode.calls.includes("min_w"));
   assert.ok(foldNode.calls.includes("justify_end"));
   assert.equal(foldNode.children.length, 2);
   assert.deepEqual(foldNode.children[0].children, ["2"]);
   assert.equal(foldNode.children[1].kind, "svg");
   assert.match(foldNode.children[1].arg, /chevron-right\.svg$/);
+  clicks.get("fold-t1")({}, { ...cx, stop_propagation() {} });
+  instance.render(cx);
+  const expanded = nodes.get("fold-t1");
+  assert.equal(expanded.children.length, 1);
+  assert.match(expanded.children[0].arg, /chevron-down\.svg$/);
+  assert.ok(!expanded.calls.includes("min_w"));
+  assert.ok(expanded.calls.includes("size"));
+  assert.ok(expanded.calls.includes("justify_center"));
   globalThis.localStorage.removeItem("helpers.folded");
 });
 

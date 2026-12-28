@@ -508,7 +508,9 @@ export default class Agents extends View {
       const top = sts.reduce((m, s) => ((RANK[s] ?? 0) > (RANK[m] ?? 0) ? s : m), null);
       const forced = sts.includes("blocked");
       const open = forced || !helpersFolded(a.address);
-      return div().id(`fold-${a.address}`).min_w(42).flex_none().h(18).px(3).gap(3).flex().items_center().justify_end().rounded(4).text_size(11)
+      return div().id(`fold-${a.address}`).flex_none().flex().items_center().rounded(4).text_size(11)
+        .when(open, el => el.size(18).justify_center())
+        .when(!open, el => el.min_w(42).h(18).px(3).gap(3).justify_end())
         .text_color(open ? t.dim : (t[top] ?? t.dim))
         .when(!forced, el => el.cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => { cx.stop_propagation(); setHelpersFolded(a.address, open); cx.notify(); }))
