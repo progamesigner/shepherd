@@ -89,12 +89,12 @@ test("shepherd-chat dispatches respond and cancel via shepherd act on the termin
   execResult = { code: 0, stdout: '{"ok":true}', stderr: "" };
   const chat = new Chat();
 
-  chat.respond(cx, "raccoon-sleipnir/t42", "allow", { id: "att_1", keys: ["1"] });
-  chat.stop(cx, "raccoon-sleipnir/t42");
+  chat.respond(cx, "example-host/t42", "allow", { id: "att_1", keys: ["1"] });
+  chat.stop(cx, "example-host/t42");
   await new Promise((r) => setTimeout(r, 10));
 
-  assert.deepEqual(execCalls[0], ["shepherd", ["act", "t42", "respond", "allow", "--id", "att_1", "--keys", "1"], { on: "raccoon-sleipnir", timeout: 8000 }]);
-  assert.deepEqual(execCalls[1], ["shepherd", ["act", "t42", "cancel"], { on: "raccoon-sleipnir", timeout: 8000 }]);
+  assert.deepEqual(execCalls[0], ["shepherd", ["act", "t42", "respond", "allow", "--id", "att_1", "--keys", "1"], { on: "example-host", timeout: 8000 }]);
+  assert.deepEqual(execCalls[1], ["shepherd", ["act", "t42", "cancel"], { on: "example-host", timeout: 8000 }]);
   assert.equal(notifications.length, 0);
 
   // Stale attention (exit code 10) surfaces a clean warning notification.
@@ -107,14 +107,14 @@ test("shepherd-chat dispatches respond and cancel via shepherd act on the termin
 
 test("shepherd-chat renders structured attention card from protocol v2 without screen scraping", () => {
   const chat = new Chat();
-  const card = chat.promptCard(theme(), "raccoon-sleipnir/t42", {
+  const card = chat.promptCard(theme(), "example-host/t42", {
     id: "att_2",
     kind: "permission",
     prompt: "Allow git push?",
     choices: [{ id: "allow", label: "Allow", keys: ["1"] }, { id: "deny", label: "Deny", keys: ["2"] }],
   });
   assert.ok(card);
-  assert.equal(chat.promptCard(theme(), "raccoon-sleipnir/t42", null), null);
+  assert.equal(chat.promptCard(theme(), "example-host/t42", null), null);
 });
 
 test("typing normal prose only triggers a single notify when canSend flips", () => {
