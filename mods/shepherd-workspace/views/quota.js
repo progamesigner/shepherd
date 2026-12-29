@@ -314,7 +314,7 @@ export default class Quota extends View {
       if (!wanted.size) break;
     }
     if (all) return this.usageWindow(t, list, now);
-    this.usage.update(cx);
+    this.usage.update(cx, focus);
     const narrow = (findNode(layout(), "sidebar")?.size?.px ?? 268) < 160;
     const settings = this.footButton(t, "settings", "Settings", "mods/shepherd-workspace/icons/settings.svg", null, ACTIONS.settings).relative()
       .when(narrow, el => el.w(22))

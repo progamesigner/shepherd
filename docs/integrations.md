@@ -79,7 +79,21 @@ All five harnesses can emit canonical activity events (`shepherd.activity` label
 
 ### Quota probes (`shepherd usage`)
 
-When a terminal label is absent or stale, `shepherd-workspace` runs `shepherd usage <provider>` on the machine holding the login (Claude, Codex, Copilot, OpenCode). Antigravity reports quota directly through `shepherd report` and its local language server.
+The sidebar checks active providers every minute and checks again when you switch to a provider with no reading. For Claude, Codex, Copilot and OpenCode, it runs `shepherd usage <provider>` on the machine holding the login. A usable terminal report less than ten minutes old saves a query unless a quota window has reset.
+
+After a successful query, Shepherd checks again after five minutes or when a window resets, whichever comes first. After a failure, it retries after 1, 2, 4, 8, 16 and then 30 minutes while the provider remains active. **Refresh** skips the wait and also checks previously queried accounts.
+
+### Can I turn off the status line?
+
+Inside Herdr, `--mode silent` hides Shepherd's output but still runs the reporter. To stop that work, remove the status line integration. The pane then stops receiving session details such as model and context usage through that integration. Activity hooks and Chat run independently.
+
+| Agent | What happens without the Shepherd status line |
+| --- | --- |
+| Claude Code | Quota comes from queries alone. You lose the prompt cache display and quota updates from API responses. |
+| Codex | Sidebar quota still works. Removing the status line provider and its dedicated MCP server stops thread reports. |
+| Copilot CLI | Sidebar quota still works. Keep the activity hooks for terminal status. |
+| Antigravity CLI | Quota stops updating. Shepherd needs the status line report to read quota from the local language server. |
+| OpenCode | No Shepherd status line is needed. The TUI plugin reports session details separately. |
 
 ## Command reference
 

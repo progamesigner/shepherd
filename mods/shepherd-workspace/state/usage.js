@@ -1,13 +1,14 @@
 // Quota aggregation and on-demand provider polling via `shepherd usage <provider>`.
 
-import { agents, terminals, panes, exec, shared, setShared, window } from "herdr";
+import { agents, terminals, panes, exec, shared, setShared } from "herdr";
 import { LABELS, SHARED, quota } from "../../../core/protocol.js";
 import { PROVIDERS, ORDER, providerOf, accountKey, PARSE, bucketWindows, planName, mainWindows, toMs, win, windowsOf } from "../../../core/providers.js";
 import { machineOf } from "../../../core/platform.js";
 
 const FRESH_MS = 10 * 60000;
 const POLL_MS = 5 * 60000;
-const RETRY_MS = 30 * 60000;
+const CHECK_MS = 60000;
+const MAX_RETRY_MS = 30 * 60000;
 
 export function* running(terms, active, ps) {
   const byAddress = new Map(), extra = new Map();
@@ -152,32 +153,32 @@ export class Usage {
     this.busy = new Set();
     this.errors = new Map();
     publish();
-    cx.timer.every(60000, cx => {
+    cx.timer.every(CHECK_MS, cx => {
       this.fallback(cx);
       publish();
       cx.notify();
     });
   }
 
-  update(cx) {
+  update(cx, focus) {
     const asked = shared(SHARED.quotaRefresh);
-    if (typeof asked === "number" && asked !== this.asked) {
-      this.asked = asked;
-      this.fallback(cx, true);
-    }
-    if (this.firstLook !== true) {
-      this.firstLook = true;
-      this.fallback(cx);
-    }
+    const manual = typeof asked === "number" && asked !== this.asked;
+    const missing = focus?.provider ? `${focus.machine}|${focus.provider}` : null;
+    if (!manual && this.missing === missing) return;
+    this.asked = asked;
+    this.missing = missing;
+    this.fallback(cx, manual);
   }
 
   fallback(cx, manual = false) {
-    if (!window()) return;
     const now = Date.now();
     const fresh = new Set(), terms = terminals();
     for (const [i, t] of terms.entries()) {
       const e = reportFor(t, i).entry;
-      if (e && now - e.at < FRESH_MS) fresh.add(`${machineOf(t.address)}|${e.provider}`);
+      if (e && now - e.at < FRESH_MS && e.windows.length &&
+          e.windows.every(w => typeof w.used === "number" && (!w.resets || w.resets > now))) {
+        fresh.add(`${machineOf(t.address)}|${e.provider}`);
+      }
     }
     const wanted = new Set(), reporting = new Set();
     for (const a of running(terms, agents(), panes())) {
@@ -197,11 +198,12 @@ export class Usage {
       this.progress();
     }
     for (const job of wanted) {
-      if ((!manual && (this.polled.get(job) ?? 0) > now) || this.busy.has(job)) continue;
+      const previous = this.polled.get(job);
+      if ((!manual && previous?.next > now) || this.busy.has(job)) continue;
       this.busy.add(job);
       const [m, provider] = job.split("|");
       cx.spawn(async cx => {
-        let ok = false;
+        let ok = false, reset = Infinity;
         try {
           const r = await exec("shepherd", ["usage", provider], { on: m || null });
           const out = JSON.parse(r.stdout || "{}");
@@ -224,12 +226,16 @@ export class Usage {
             machines: [m],
           };
           setShared(SHARED.quotaStore, { ...(shared(SHARED.quotaStore) ?? {}), [e.key]: e });
+          for (const w of windows) if (w.resets > e.at) reset = Math.min(reset, w.resets);
           this.errors.delete(job);
           ok = true;
         } catch (error) {
           this.errors.set(job, `${PROVIDERS[provider].name}${m ? ` on ${m}` : ""}: ${String(error.message ?? error).split("\n")[0].slice(0, 160)}`);
         } finally {
-          this.polled.set(job, Date.now() + (ok ? POLL_MS : RETRY_MS));
+          const failures = ok ? 0 : (previous?.failures ?? 0) + 1;
+          const next = ok ? Math.min(reset, Date.now() + POLL_MS)
+            : now + Math.min(MAX_RETRY_MS, CHECK_MS * 2 ** (failures - 1));
+          this.polled.set(job, { next, failures });
           this.busy.delete(job);
           if (this.refresh?.pending.delete(job)) {
             if (ok) this.refresh.updated++;

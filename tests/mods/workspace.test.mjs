@@ -173,6 +173,67 @@ test("assignColors preserves colors across reorder and picks least used for new 
   assert.notEqual(c2({}, "c"), colorB);
 });
 
+test("Usage discovers a newly focused provider and retries transient failures on the timer", async t => {
+  store.clear();
+  currentTerminals = currentAgents = currentPanes = [];
+  execCalls = [];
+  let tick, pending;
+  const host = { ...cx, timer: { every(ms, fn) { tick = fn; } }, spawn(fn) { pending = fn(host); } };
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  execImpl = async () => ({ stdout: execCalls.length <= 2 ? '{"error":"timeout"}'
+    : '{"usage":{"five_hour":{"utilization":30}}}' });
+  const u = new Usage(host);
+  u.update(host, {});
+  currentAgents = [{ address: "t1", app: "claude" }];
+  u.update(host, { provider: "claude", machine: "" });
+  assert.equal(execCalls.length, 1);
+  await pending;
+  tick(host);
+  assert.equal(execCalls.length, 1);
+  now += 60000;
+  tick(host);
+  await pending;
+  assert.equal(execCalls.length, 2);
+  now += 60000;
+  tick(host);
+  assert.equal(execCalls.length, 2);
+  now += 60000;
+  tick(host);
+  await pending;
+  assert.equal(execCalls.length, 3);
+  assert.equal(store.get("shepherd.quota.accounts")[0].windows[0].left, 70);
+  now += 60000;
+  tick(host);
+  assert.equal(execCalls.length, 3);
+});
+
+test("Usage checks a reset window even when the label is recent", async t => {
+  store.clear();
+  execCalls = [];
+  currentAgents = currentPanes = [];
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  currentTerminals = [{ address: "t1", app: "claude", labels: {
+    "shepherd.quota": JSON.stringify({ v: 1, provider: "claude", at: now,
+      five_hour: { used: 100, resets: now + 60000 }, seven_day: { used: 50 } }),
+  } }];
+  let pending;
+  const host = { ...cx, spawn(fn) { pending = fn(host); } };
+  execImpl = async () => ({ stdout: JSON.stringify({ usage: {
+    five_hour: { utilization: 1, resets_at: now + 60000 },
+  } }) });
+  const u = new Usage(host);
+  u.update(host);
+  assert.equal(execCalls.length, 0);
+  for (let i = 1; i <= 2; i++) {
+    now += 60000;
+    u.fallback(host);
+    await pending;
+    assert.equal(execCalls.length, i);
+  }
+});
+
 test("Usage polls `shepherd usage <provider>` and publishes sorted accounts feed", async () => {
   store.clear();
   execCalls = [];
