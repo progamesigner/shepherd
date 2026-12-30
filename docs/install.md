@@ -31,7 +31,7 @@ Run one of these from the Shepherd directory.
 The app part writes under `~/.config/herdr-app/`:
 
 - `layouts/Shepherd.json`
-- `mods/shepherd-workspace/`, `mods/shepherd-chat/`, `mods/shepherd-project/`, `mods/shepherd-preview/` and `mods/shepherd-live/`. Each mod gets its own copy of the shared code it needs, so you can delete one without breaking the others.
+- `mods/shepherd-workspace/`, `mods/shepherd-chat/`, `mods/shepherd-project/`, `mods/shepherd-preview/` and `mods/shepherd-live/`. Each mod includes the shared code and icons it needs. For example, Workspace ships its own branch icon in `mods/shepherd-workspace/icons/branch.svg`. You can delete one mod without breaking the others.
 - `keys.json`. The installer adds the `layout:Shepherd` binding and keeps your other entries. If they already include it, the file is not touched. If the file is not valid JSON it is replaced, and the old text is kept as a [backup](#backups).
 
 The CLI part writes:

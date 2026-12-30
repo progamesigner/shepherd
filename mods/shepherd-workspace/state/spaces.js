@@ -2,8 +2,7 @@
 
 import { checkout, review } from "../../../core/git.js";
 import { SHARED, checkoutKey } from "../../../core/protocol.js";
-import { div, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { svg } from "gpui-kit";
 import { spaces, machines, panes, hc, exec, shared, setShared, watchFolder, window } from "herdr";
 
 function locations(sp, ps, previous, visit) {
@@ -241,16 +240,19 @@ export class SpaceState {
       const g = this.git[at.get(s.id)?.key];
       if (g) out[s.id] = { branch: g.branch, ahead: g.ahead, behind: g.behind, dirty: g.dirty };
     }
-    const reviews = {};
+    const reviews = {}, checkouts = {};
     for (const key of this.paths) {
       const g = this.git[key];
       if (!g) continue;
+      const { pr, ci, repo, ...local } = g;
+      checkouts[key] = { ...local, at: this.checked[key] };
       const entry = this.reviews.get(JSON.stringify([g.repo, g.branch]));
       const value = entry && Date.now() < entry.expires ? entry.value : null;
       g.pr = value?.pr;
       g.ci = value?.ci;
-      if (value) reviews[key] = { branch: g.branch, ...value };
+      if (value) reviews[key] = { branch: g.branch, at: entry.expires - REVIEW_MS, ...value };
     }
+    if (JSON.stringify(checkouts) !== JSON.stringify(shared(SHARED.checkouts))) setShared(SHARED.checkouts, checkouts);
     if (JSON.stringify(reviews) !== JSON.stringify(shared(SHARED.reviews))) setShared(SHARED.reviews, reviews);
     const text = JSON.stringify(out);
     if (text !== JSON.stringify(shared(SHARED.spacesGit) ?? {})) setShared(SHARED.spacesGit, out);
@@ -319,13 +321,6 @@ export class SpaceState {
     return layout === "loading" || (!layout && this.machines.some(k => k.name === m && k.state === "connected"))
       || spaces().some(s => (s.machine ?? null) === m && !this.shown.has(s.id));
   }
-}
-
-export function gitTail(t, g) {
-  return h_flex().flex_none().gap(5).items_center().text_size(11.5)
-    .when(g.ahead > 0, el => el.child(div().flex_none().text_color(t.ansi2).child(`↑${g.ahead}`)))
-    .when(g.behind > 0, el => el.child(div().flex_none().text_color(t.ansi1).child(`↓${g.behind}`)))
-    .when(g.dirty > 0, el => el.child(div().flex_none().text_color(t.muted).child(`±${g.dirty}`)));
 }
 
 export const chevron = open => svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none();

@@ -15,11 +15,11 @@ function runner(remote, result, runs = []) {
 }
 
 test("GitHub review and failing CI come from the open PR on the current branch", async () => {
-  const pr = { number: 42, headRefName: "topic", url: "https://github.com/team/project/pull/42",
+  const pr = { number: 42, title: "Fix", mergeable: "CONFLICTING", headRefName: "topic", url: "https://github.com/team/project/pull/42",
     reviewDecision: "CHANGES_REQUESTED", statusCheckRollup: [{ conclusion: "SUCCESS" }, { state: "FAILURE" }] };
   const exec = runner("git@github.com:team/project.git", [pr]);
   assert.deepEqual(await review(exec, location, "topic"), {
-    pr: { n: 42, url: pr.url, kind: "pr", state: "changes_requested" }, ci: { state: "failure", url: pr.url },
+    project: "github.com/team/project", pr: { title: "Fix", mergeable: "CONFLICTING", n: 42, url: pr.url, kind: "pr", state: "changes_requested" }, ci: { state: "failure", url: pr.url, passed: 1, total: 2 },
   });
   assert.equal(await review(exec, location, "other"), null);
   pr.isDraft = true;
@@ -44,7 +44,7 @@ test("GitLab reports an open MR and pipeline, never a closed MR", async () => {
 test("branch CI works without a PR, and missing providers cannot break local Git", async () => {
   const run = { conclusion: "success", url: "https://github.com/team/project/actions/runs/1" };
   assert.deepEqual(await review(runner("https://github.com/team/project", [], [run]), location, "main"),
-    { ci: { state: "success", url: run.url } });
+    { project: "github.com/team/project", ci: { state: "success", url: run.url, passed: 1, total: 1 } });
   assert.equal(await review(async () => { throw Error("offline"); }, location, "topic"), null);
   assert.equal(await review(runner("https://example.org/team/project.git", []), location, "topic"), null);
 });

@@ -1,12 +1,14 @@
 // Active-space toolbar, compact tab picker, right-panel toggles, chat toggle, and screen actions.
 
 import { findNode, readingTime } from "../../../core/ui.js";
-import { LABELS, SHARED } from "../../../core/protocol.js";
+import { LABELS, SHARED, label, oneLine, reviewFor, safeURL } from "../../../core/protocol.js";
 import { isChatAgent } from "../../../core/providers.js";
-import { liveTabLabel } from "../../../core/naming.js";
+import { liveTabLabel, paneHeaderName } from "../../../core/naming.js";
 import { screens, installed, openScreen } from "../../../core/screens.js";
-import { WARN_AT, header, meter, contextCard, folder, prPill } from "../../../core/card.js";
+import { header, usageCard, folder } from "../../../core/card.js";
 import { summarizeActivity } from "../../../core/activity.js";
+import { badgeFor } from "../state/badges.js";
+import { openWithHost } from "../../../core/platform.js";
 import { panelItems } from "../state/panels.js";
 import { SIDEBAR, DEFAULT_SIDEBAR_WIDTH, expanded, railWidth, sidebarMode, sidebarWidthKey, resizeSidebar, rememberWidth, toggleSidebar, hideSidebar, showSidebar } from "../state/sidebar.js";
 import * as host from "herdr";
@@ -17,43 +19,65 @@ import { spaces, panes, terminals, layoutOptions, checking, run, openOverlay, cl
 
 const maestroInstalled = () => installed({ mod: "maestro" }, host, fs.exists);
 
-function loneHeader(all, tab) {
-  if (layoutOptions()?.lone_header === "show") return null;
-  const here = all.filter(p => p.tab === tab);
-  if (here.length !== 1) return null;
-  const pane = here[0], address = pane.terminal;
-  const term = terminals().find(t => t.address === address);
-  const name = pane.name || term?.labels?.["shepherd.pane-name"] || pane.program?.name || "Terminal";
+function loneHeader(pane, term) {
+  const address = pane.terminal;
+  const name = paneHeaderName(pane, term);
   return { ...header(pane, term), name, id: address?.split("/").pop() ?? "" };
 }
 
-function gitChip(t, pane, space) {
-  if (!pane?.branch) return null;
-  const g = shared(SHARED.spacesGit)?.[space?.id];
-  const same = g?.branch === pane.branch ? g : null;
-  const ahead = same?.ahead ?? 0, behind = same?.behind ?? 0, dirty = same?.dirty ?? 0;
-  const tip = [pane.branch, ahead && `${ahead} ahead`, behind && `${behind} behind`, dirty && `${dirty} changed files`].filter(Boolean).join(" · ");
-  const count = (id, glyph, n, color) => h_flex().id(id).flex_none().gap(2).items_center().text_color(color)
-    .child(div().text_size(10).child(glyph)).child(div().child(String(n)));
-  return h_flex().id("tab-git").flex_none().max_w(240).h(22).pl(6).pr(8).gap(7).items_center().rounded(11)
-    .bg(t.hover).text_size(11.5).tooltip(tip)
-    .child(h_flex().min_w(0).gap(5).items_center().text_color(t.muted)
-      .child(svg("mods/shepherd-project/history/icons/branch.svg").size(12).flex_none().text_color(t.dim))
-      .child(div().min_w(0).truncate().font_medium().child(pane.branch)))
-    .when(ahead > 0, el => el.child(count("tab-git-ahead", "↑", ahead, t.ansi2)))
-    .when(behind > 0, el => el.child(count("tab-git-behind", "↓", behind, t.ansi4)))
-    .when(dirty > 0, el => el.child(h_flex().id("tab-git-dirty").flex_none().gap(4).items_center().text_color(t.ansi3)
-      .child(div().size(6).rounded(3).bg(t.ansi3)).child(div().child(String(dirty)))));
+function gitChip(t, pane, term, compact) {
+  const g = reviewFor(shared(SHARED.checkouts), pane);
+  const remote = reviewFor(shared(SHARED.reviews), pane);
+  const branch = pane.branch || g?.branch || remote?.branch;
+  const badge = badgeFor(term, remote, true);
+  if (!branch && !badge && !g) return null;
+  const pr = remote?.pr;
+  const override = label(term, LABELS.ci);
+  const ci = override ?? remote?.ci;
+  const conflict = g?.conflicts || ["CONFLICTING", "conflict"].includes(pr?.mergeable);
+  const now = Date.now();
+  const row = (key, value) => h_flex().gap(8).items_center()
+    .child(div().text_color(t.muted).child(key))
+    .child(div().flex_1().min_w(0).truncate().text_right().child(String(value)));
+  const details = v_flex().w(320).p(12).gap(7).rounded(10).shadow_md().bg(t.popover).text_size(11.5).text_color(t.foreground)
+    .child(div().font_semibold().truncate().child(remote?.project || g?.name || "Git"))
+    .when(Boolean(branch), el => el.child(row(g?.linked ? "Worktree" : "Branch", branch)))
+    .when(Boolean(g), el => el.child(row("Local status", readingTime(g.at, now)))
+      .when(Boolean(g.upstream), el => el.child(row("Commits", `${g.ahead} ahead · ${g.behind} behind`)))
+      .child(row("Changed files", g.dirty))
+      .when(g.staged > 0, el => el.child(row("Staged", g.staged)))
+      .when(g.unstaged > 0, el => el.child(row("Unstaged", g.unstaged)))
+      .when(g.untracked > 0, el => el.child(row("Untracked", g.untracked)))
+      .when(g.conflicts > 0, el => el.child(row("Conflicts", g.conflicts))))
+    .when(Boolean(badge), el => el.child(div().h(1).bg(t.border))
+      .when(Boolean(pr?.title), el => el.child(div().font_medium().child(oneLine(pr.title, 120))))
+      .child(badge.title)
+      .when(Boolean(ci?.total && pr?.kind === "pr"), el => el.child(row("Checks passed", `${ci.passed} / ${ci.total}`)))
+      .when(Boolean(pr?.mergeable), el => el.child(row("Merge status", pr.mergeable.toLowerCase().replaceAll("_", " "))))
+      .when(Boolean(remote?.at && (!override || pr)), el => el.child(row("Remote status", readingTime(remote.at, now)))));
+  const chip = h_flex().id("tab-git").min_w(0).max_w(compact ? 170 : 320).h(22).px(7).gap(6).items_center().rounded(11)
+    .bg(t.hover).text_size(11.5).text_color(t.muted)
+    .when(Boolean(branch), el => el.child(svg(g?.linked ? "mods/workspace-chrome/branch.svg" : "mods/shepherd-workspace/icons/branch.svg").size(12).flex_none())
+      .child(div().min_w(0).truncate().font_medium().child(branch)))
+    .when(g?.ahead > 0, el => el.child(div().flex_none().text_color(t.ansi2).child(`↑${g.ahead}`)))
+    .when(g?.behind > 0, el => el.child(div().flex_none().text_color(t.ansi4).child(`↓${g.behind}`)))
+    .when(g?.dirty > 0, el => el.child(h_flex().gap(3).items_center().flex_none().text_color(t.ansi3).child(div().size(6).rounded(3).bg(t.ansi3)).child(String(g.dirty))))
+    .when(Boolean(conflict), el => el.child(div().flex_none().text_color(t.ansi1).child("⚠")))
+    .when(Boolean(badge?.number), el => el.child(div().flex_none().text_color(t[badge.color]).child(badge.number)))
+    .when(Boolean(badge?.mark), el => el.child(div().flex_none().text_color(t[badge.ink]).child(badge.mark)))
+    .when(Boolean(badge?.url), el => el.cursor_pointer().on_click(() => openWithHost(host.exec, window()?.platform, badge.url, false)));
+  return HoverCard.new("tab-checkout").anchor("top_left").open_delay(250).trigger(chip).content(details);
 }
 
-function quota(t, { ctx: used, session, activity: act, acct, tight, name, id }) {
-  const now = Date.now();
-  return HoverCard.new("tab-quota").anchor("top_right").open_delay(250)
-    .trigger(h_flex().id("tab-quota-t").flex_none().h(18).px(6).gap(6).items_center().rounded(5)
-      .border_1().border_color(t.border).text_size(11).text_color(used >= WARN_AT ? t.ansi1 : t.muted)
-      .when(used !== null, el => el.child(meter(t, used, 28)).child(`${used >= WARN_AT ? "⚠ " : ""}${used}% · ${readingTime(session?.ctx_at, now)}`))
-      .children(tight.map(w => div().text_color(w.left < 20 ? t.ansi1 : t.foreground).child(`${w.label} ⚠ ${100 - w.left}% · ${readingTime(acct?.at, now)}`))))
-    .content(contextCard(t, name, id, session, acct, now, act));
+function links(t, term) {
+  const issue = label(term, LABELS.issue);
+  const preview = safeURL(term?.labels?.[LABELS.preview]);
+  const out = [];
+  const link = (id, text, url, tip) => div().id(id).max_w(90).truncate().text_size(11).text_color(t.accent).tooltip(tip)
+    .when(Boolean(url), el => el.cursor_pointer().on_click(() => openWithHost(host.exec, window()?.platform, url, false))).child(text);
+  if (typeof issue?.n === "number" || typeof issue?.n === "string") out.push(link("tab-issue", "Issue #" + oneLine(String(issue.n), 12), safeURL(issue.url), "Issue"));
+  if (preview) out.push(link("tab-preview", "↗", preview, "Preview"));
+  return out;
 }
 
 function activityChip(t, act) {
@@ -318,7 +342,6 @@ export default class Tabs extends View {
     const shown = space?.tabs ?? [];
     const tab = shown.find(item => item.active);
     const allPanes = panes();
-    const lone = tab && loneHeader(allPanes, tab.id);
     const root = layout(), sidebar = findNode(root, SIDEBAR.id), w = window();
     rememberWidth(root, sidebar);
     this.syncSidebar(sidebar);
@@ -330,10 +353,14 @@ export default class Tabs extends View {
     const panels = panelItems(body, props()?.panels);
     this.syncChat(root);
     const chatTarget = this.chatTarget();
-    const contextPane = chatTarget?.chat ? chatTarget.pane : lone ? allPanes.find(p => p.tab === tab.id) : null;
+    const here = tab ? allPanes.filter(p => p.tab === tab.id) : [];
+    const contextPane = chatTarget?.chat ? chatTarget.pane : here.find(p => p.focused) ?? (here.length === 1 ? here[0] : null);
+    const term = contextPane && terminals().find(t => t.address === contextPane.terminal);
+    const lone = here.length === 1 && layoutOptions()?.lone_header !== "show" ? loneHeader(contextPane, term) : null;
     const windows = w?.platform === "windows";
     const zoom = settings().zoom;
     const compact = (this.rowWidth ?? 900) / zoom < 830;
+    const git = contextPane && gitChip(t, contextPane, term, compact);
     const lights = w?.platform === "macos" && !w.fullscreen && root?.traffic_lights
       ? (root.traffic_lights[0] + 64) / zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0) : 0;
     const stop = (_e, cx) => cx.stop_propagation();
@@ -400,13 +427,13 @@ export default class Tabs extends View {
         .text_color(t.foreground).truncate().max_w(150).child(space?.name ?? "Space")))
       .when(!compact, el => el.child(svg("mods/workspace-chrome/chevron-right.svg").size(12).flex_none().text_color(t.dim)))
       .child(picker())
-      .when(Boolean(contextPane?.branch), el => el.child(gitChip(t, contextPane, space)))
-      .when(Boolean(lone?.pr), el => el.child(prPill(t, "tab-pr", lone.pr)))
+      .when(Boolean(git), el => el.child(git))
+      .children(links(t, term))
       .when(Boolean(lone?.activity && lone.activity.phase !== "idle"), el => el.child(activityChip(t, lone.activity)))
       .child(h_flex().flex_1().min_w(0).justify_center().text_size(11.5).text_color(t.dim)
         .when(Boolean(contextPane?.cwd) && !compact, el => el.child(div().id("tab-cwd").min_w(0).truncate()
           .tooltip(contextPane.cwd).child(this.cwdLabel(contextPane.cwd, space?.machine, cx)))))
-      .when(Boolean(lone && (lone.ctx !== null || lone.tight.length)), el => el.child(quota(t, lone)))
+      .when(Boolean(lone && (lone.session || lone.acct || lone.id)), el => el.child(usageCard(t, "tab-quota", lone)))
       .child(chooser())
       .child(toggle("swarm", "Maestro", "mods/shepherd-workspace/icons/swarm.svg", this.maestroInstalled && maestro && !maestro.hidden,
         () => this.toggleMaestro()))

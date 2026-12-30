@@ -1,14 +1,13 @@
 // Sidebar footer quota bar, machine switcher popup, and full Usage dialog.
 
 import { findNode, icon, inTime, readingTime, terminalIcon } from "../../../core/ui.js";
+import { STALE_MS, leftColor } from "../../../core/card.js";
 import { SHARED } from "../../../core/protocol.js";
 import { pathLabel } from "../../../core/platform.js";
 import { Usage, PROVIDERS, ORDER, running, providerOf, machineOf, entries, who, left, elapsed, urgency } from "../state/usage.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, machines, spaces, run, theme, shared, setShared, openOverlay, closeOverlay, props, home, layout, updates } from "herdr";
-
-const STALE_MS = 30 * 60000;
 
 const ACTIONS = {
   settings: () => run("app.settings"),
@@ -36,7 +35,6 @@ function subject(list, terms, active, ps) {
   return { terminal: true, program, cwd, label };
 }
 
-const leftColor = (t, l) => (l === null ? t.dim : l <= 10 ? t.blocked : l <= 50 ? t.ansi3 ?? t.working : t.accent);
 
 export default class Quota extends View {
   init(_props, cx) {
@@ -66,21 +64,22 @@ export default class Quota extends View {
   }
 
   compact(t, e) {
+    const stale = !e.at || Date.now() - e.at > STALE_MS;
     const mini = (id, label, w) => {
       const remaining = left(w);
-      const u = remaining === null ? null : 100 - remaining;
+      const color = stale ? t.dim : leftColor(t, remaining);
       return h_flex().id(id).flex_1().min_w(0).gap(5).items_center().text_size(11)
         .child(div().min_w(14).flex_none().text_color(t.dim).child(label))
         .child(div().relative().flex_1().min_w(0).h(4).rounded(2).bg(t.border).overflow_hidden()
-          .child(div().absolute().left(0).top(0).h_full().w(`${u ?? 0}%`).rounded(2).bg(leftColor(t, remaining))))
-        .child(div().w(30).flex_none().text_right().text_color(leftColor(t, remaining)).child(u === null ? "–" : `${Math.round(u)}%`));
+          .child(div().absolute().left(0).top(0).h_full().w(`${remaining ?? 0}%`).rounded(2).bg(color)))
+        .child(div().w(30).flex_none().text_right().text_color(color).child(remaining === null ? "–" : `${Math.round(remaining)}%`));
     };
     const named = e.windows.filter(w => w.short);
     const shown = (named.length ? named : e.windows).slice(0, 2);
     return h_flex().w_full().gap(10).items_center().min_w(0).overflow_hidden()
       .child(this.providerIcon(t, e.provider, 14))
       .children(shown.map(w => mini(`${e.key}-${w.id}`, w.short ?? w.label, w)))
-      .child(div().flex_none().text_size(10).text_color(Date.now() - e.at > STALE_MS ? t.blocked : t.dim).child(readingTime(e.at, Date.now())))
+      .child(div().flex_none().text_size(10).text_color(stale ? t.blocked : t.dim).child(readingTime(e.at, Date.now())))
       .when(e.provider === "antigravity" && e.windows.length > shown.length, el =>
         el.child(div().flex_none().text_size(10).text_color(t.dim).child(`+${e.windows.length - shown.length}`)));
   }
@@ -91,22 +90,21 @@ export default class Quota extends View {
 
   cell(t, id, w, now) {
     const remaining = left(w);
-    const u = remaining === null ? null : 100 - remaining;
     const gone = elapsed(w, w.span, now);
-    const mark = gone;
+    const mark = gone === null ? null : 1 - gone;
     const resets = inTime(w.resets, now);
     return v_flex().id(id).flex_1().min_w(0).gap(3)
-      .tooltip(w.rolled ? "Window reset · awaiting update" : u === null ? `${w.label}: no data`
-        : `${w.label}: ${Math.round(u)}%${resets ? ` · ↻ ${resets}` : ""}`)
+      .tooltip(w.rolled ? "Window reset · awaiting update" : remaining === null ? `${w.label}: no data`
+        : `${w.label}: ${Math.round(remaining)}% left${resets ? ` · ↻ ${resets}` : ""}`)
       .child(h_flex().gap(4).items_center().text_size(10.5)
         .child(div().flex_none().font_medium().text_color(t.muted).child(w.label))
         .child(div().flex_1().min_w(0).truncate().text_right().text_color(t.dim).child(w.rolled ? "Awaiting update" : resets ? `↻ ${resets}` : "")))
       .child(h_flex().gap(6).items_center()
         .child(div().relative().flex_1().min_w(0).h(6).rounded(3).bg(t.border)
-          .child(div().h_full().w(`${u ?? 0}%`).rounded(3).bg(leftColor(t, remaining)))
+          .child(div().h_full().w(`${remaining ?? 0}%`).rounded(3).bg(leftColor(t, remaining)))
           .when(mark !== null, el => el.child(div().absolute().top(-2).bottom(-2).w(2).rounded(1).bg(t.foreground).opacity(0.55).left(`${mark * 100}%`))))
-        .child(div().w(34).flex_none().text_right().text_size(12).font_semibold().text_color(u === null ? t.dim : t.foreground)
-          .child(u === null ? "–" : `${Math.round(u)}%`)));
+        .child(div().w(34).flex_none().text_right().text_size(12).font_semibold().text_color(remaining === null ? t.dim : t.foreground)
+          .child(remaining === null ? "–" : `${Math.round(remaining)}%`)));
   }
 
   accountRow(t, e, now) {
@@ -180,7 +178,7 @@ export default class Quota extends View {
       .id("usage").size_full().bg(t.popover).track_focus(this.handle)
       .on_key_down(e => { if (e.key === "escape") closeOverlay(props().overlay); })
       .child(h_flex().h(44).flex_none().px(14).gap(10).items_center().border_b(1).border_color(t.border)
-        .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Usage"))
+        .child(div().text_size(14).font_semibold().text_color(t.foreground).child("Quota left"))
         .child(div().flex_1().min_w(0).truncate().text_size(11.5)
           .text_color((recent ? status.failures.length : stale) ? t.blocked : t.dim)
           .when(Boolean(recent && status.failures.length), el => el.tooltip(status.failures.join("\n")))
@@ -213,7 +211,7 @@ export default class Quota extends View {
           cx.notify();
         })
         .child(this.providerIcon(t, top.e.provider, 14))
-        .child(div().flex_none().font_medium().text_color(t.foreground).child(`${top.u.w.label} ${Math.round(100 - topLeft)}% · ${readingTime(top.e.at, now)}`))
+        .child(div().flex_none().font_medium().text_color(t.foreground).child(`${top.u.w.label} ${Math.round(topLeft)}% left · ${readingTime(top.e.at, now)}`))
         .child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(`${top.e.plan || PROVIDERS[top.e.provider].name} · ${who(top.e)}`))
         .child(div().flex_none().text_color(t.muted).child(top.u.w.resets ? `↻ ${inTime(top.u.w.resets, now)}` : ""))))
       .child(v_flex().id("usage-list").flex_1().min_h(0).px(6).pb(10).gap(2).overflow_y_scrollbar()
@@ -316,7 +314,7 @@ export default class Quota extends View {
       : h_flex().flex_1().min_w(0).gap(8).items_center()
         .child(focus.program?.icon && !focus.program.shell ? icon(focus.program, 14, t.foreground) : terminalIcon(t, 14))
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(focus.label || "Terminal"));
-    const tooltip = focus.entry ? `Usage of every account${now - focus.entry.at > STALE_MS ? ` · stale data, updated ${readingTime(focus.entry.at, now)} ago` : ""}`
+    const tooltip = focus.entry ? `Quota left for each account${now - focus.entry.at > STALE_MS ? ` · stale data, updated ${readingTime(focus.entry.at, now)} ago` : ""}`
       : focus.provider ? (this.usage.errors.get(`${focus.machine}|${focus.provider}`)
         || "Waiting for quota data")
       : `No quota source · ${focus.label || "Terminal"}${focus.cwd ? ` · ${focus.cwd}` : ""}`;

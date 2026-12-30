@@ -1,12 +1,12 @@
-// Pane header view: program icon, pane name, terminal ID, session metadata, context hover card, and pane controls.
+// Keep pane controls accessible while session details live in the hover card.
 
-import { icon, readingTime } from "../../../core/ui.js";
-import { WARN_AT, header, meter, contextCard, folder, cap, prPill } from "../../../core/card.js";
+import { icon } from "../../../core/ui.js";
+import { header, usageCard, folder } from "../../../core/card.js";
 import { summarizeActivity } from "../../../core/activity.js";
 import { paneHeaderName } from "../../../core/naming.js";
 import { localId } from "../../../core/platform.js";
 import { View, div, svg } from "gpui-kit";
-import { h_flex, HoverCard } from "gpui-base";
+import { h_flex } from "gpui-base";
 import { panes, terminals, props, run, theme, openOverlay } from "herdr";
 
 function programInk(baseTheme, background) {
@@ -62,46 +62,29 @@ export default class Pane extends View {
     const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
     const st = p.status;
     const pane = p.pane;
-    const { session, activity: act, acct, tight, ctx: used, pr } = header(p, term);
+    const details = { ...header(p, term), name, id };
+    const act = details.activity;
     const actText = act && act.phase !== "idle" ? summarizeActivity(act) : null;
-    const now = Date.now();
-    const facts = [
-      session?.model,
-      session?.effort && cap(session.effort),
-      session?.fast && "⚡ Fast",
-      typeof session?.cache === "number" && `cache ${session.cache}%`,
-    ].filter(Boolean);
+    const count = panes().filter(other => other.tab === p.tab).length;
+    const split = count > 1;
     return h_flex()
       .id(`pane-head-${pane}`).size_full().px(10).gap(8).items_center()
       .when(!background, el => el.bg(t.background)).text_size(12)
       .on_hover((hovered, cx) => { this.hovered = hovered; cx.notify(); })
       .on_click(() => run("pane.focus", { pane }))
-      .when(Boolean(pic), el => el.child(pic))
-      .child(div().id(`ph-name-${pane}`).flex_none().truncate().max_w(260).font_medium().text_color(t.foreground)
-        .tooltip("Double-click to rename")
-        .on_click((e, cx) => { if (e.click_count === 2) { cx.stop_propagation(); this.rename(p); } })
-        .child(name))
-      .when(Boolean(id), el => el.child(div().id(`ph-id-${pane}`).flex_none().px(5).h(17).flex().items_center().rounded(4)
-        .bg(t.hover).text_size(10.5).font_family("monospace").text_color(t.dim).cursor_pointer()
-        .tooltip(`Double-click to copy ${p.terminal}`)
-        .on_click((e, cx) => { if (e.click_count === 2) { cx.stop_propagation(); cx.write_to_clipboard(p.terminal); } })
-        .child(id)))
+      .when(split && Boolean(pic), el => el.child(pic))
+      .when(split && Boolean(p.name || term?.labels?.["shepherd.pane-name"]), el => el.child(div()
+        .id(`ph-name-${pane}`).truncate().max_w(180).font_medium().child(name)
+        .on_click((e, cx) => { if (e.click_count === 2) { cx.stop_propagation(); this.rename(p); } })))
       .when(this.hovered, el => el.child(this.button(t, `ph-rn-${pane}`, "pencil", null, null, () => this.rename(p), "Rename")))
       .when(p.zoomed, el => el.child(h_flex().id(`ph-zoomed-${pane}`).flex_none().h(20).px(7).gap(5).items_center().rounded(6)
         .bg(t.accent + "24").text_size(11).font_medium().text_color(t.accent).cursor_pointer()
         .hover(s => s.bg(t.accent + "38")).tooltip("Show all panes")
         .on_click((_e, cx) => { cx.stop_propagation(); run("pane.zoom", { pane }); })
         .child(svg("mods/pane/unzoom.svg").size(12))
-        .child(`Zoomed · ${panes().filter(o => o.tab === p.tab).length} panes`)))
-      .when(facts.length > 0, el => el.child(div().flex_none().truncate().max_w(280).text_size(11.5).text_color(t.muted).child(facts.join(" · "))))
-      .when(Boolean(pr), el => el.child(prPill(t, `ph-pr-${pane}`, pr)))
-      .child(div().flex_1().truncate().text_color(t.dim).child(p.branch ? `${folder(p.cwd)} · ${p.branch}` : folder(p.cwd)))
-      .when(used !== null || tight.length > 0, el => el.child(HoverCard.new(`ph-ctx-${pane}`).anchor("top_right").open_delay(250)
-        .trigger(h_flex().id(`ph-ctx-t-${pane}`).flex_none().h(18).px(6).gap(6).items_center().rounded(5).border_1().border_color(t.border)
-          .text_size(11).text_color(used >= WARN_AT ? t.ansi1 : t.muted)
-          .when(used !== null, el => el.child(meter(t, used, 28)).child(`${used >= WARN_AT ? "⚠ " : ""}${used}% · ${readingTime(session?.ctx_at, now)}`))
-          .children(tight.map(w => div().text_color(w.left < 20 ? t.ansi1 : t.foreground).child(`${w.label} ⚠ ${100 - w.left}% · ${readingTime(acct?.at, now)}`))))
-        .content(contextCard(t, name, id ?? "", session, acct, now, act))))
+        .child(`Zoomed · ${count} panes`)))
+      .child(div().flex_1().truncate().text_color(t.dim).child(split ? [folder(p.cwd), p.branch].filter(Boolean).join(" · ") : ""))
+      .when(Boolean(p.terminal), el => el.child(usageCard(t, `ph-ctx-${pane}`, details)))
       .when(Boolean(actText), el => el.child(div().flex_none().truncate().max_w(220).text_size(11.5)
         .text_color(act.phase === "blocked" ? t.blocked : act.phase === "error" ? t.ansi1 : t.muted)
         .tooltip(actText).child(actText)))

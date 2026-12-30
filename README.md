@@ -1,6 +1,6 @@
 # Shepherd
 
-Shepherd is a layout and a set of mods for Herdr App, for people who run several coding agents at once. Its sidebar shows which agents are blocked or finished and how much account quota is used on each machine. Beside the terminals it puts a chat view of the agent's conversation, the project's files and changes, and live previews.
+Shepherd is a layout and a set of mods for Herdr App, for people who run several coding agents at once. Its sidebar shows which agents are blocked or finished and how much account quota is left on each machine. Beside the terminals it puts a chat view of the agent's conversation, the project's files and changes, and live previews.
 
 Agents report their model, context and activity through terminal labels in `herdr-core`, so an agent on a remote machine shows up the same way as a local one.
 
@@ -52,7 +52,7 @@ Two other mods open from Shepherd when they are installed:
 | Install on one machine or several, update, or remove Shepherd | [Install, update or remove](docs/install.md) |
 | Connect an agent, or look up a `shepherd` command | [Agent setup and CLI](docs/integrations.md) |
 | Find a terminal, chat with an agent, review a project or set up previews | [Using the workspace](docs/workspace.md) |
-| Set a tab name, badge or link from a script, or read Shepherd's data in my own mod | [Data reference](docs/data.md) |
+| Set a tab name or link from a script, or read Shepherd's data in my own mod | [Data reference](docs/data.md) |
 | Add a panel or a screen, or reuse Shepherd's code in another mod | [Extending Shepherd](docs/extending.md) |
 | Understand how the parts fit before changing the code | [Architecture](docs/architecture.md) |
 | Run the tests and benchmarks, or package a release | [Tests, benchmarks and releases](docs/benchmarks.md) |

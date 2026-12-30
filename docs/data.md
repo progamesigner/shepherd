@@ -13,7 +13,6 @@ Terminal labels travel with each terminal through `herdr-core`. `label(terminal,
 | `shepherd.tab-name` | Agent or script | Short tab name (up to 80 chars) on a live pane terminal, cleared after renaming; background children are ignored, and inactive screens defer to the active view to avoid layout conflicts. `herdr.tab-name` is also honored. |
 | `shepherd.space-name` | Launch script | Target space name on that machine; Shepherd finds or creates it (deferring on inactive screens), sets `herdr.space`, and clears the label. |
 | `shepherd.pane-name` | User or agent | Pane label shown after the tab name. Set empty to clear. |
-| `shepherd.badge` | Menu or script | Plain text (up to 24 chars) or `{"text":"Review","color":"#6699cc","url":"https://example.com"}`. |
 | `shepherd.issue` | Script | `{"n":42,"url":"https://example.com/issues/42"}`. |
 | `shepherd.ci` | Script | `{"state":"failed","url":"https://example.com/build/1"}`. |
 | `shepherd.preview` | Script | `http(s)` URL or `{"platform":"ios","target":"mac"}`. |
@@ -45,7 +44,7 @@ Terminal labels travel with each terminal through `herdr-core`. `label(terminal,
 
 ## Account quota
 
-The CLI returns **used** percentages after provider normalization. The app displays used percentages; the existing app feed `shepherd.quota.accounts` still exposes **left** percentages (`100 - used`) for compatibility. [`core/providers.js`](../core/providers.js) normalizes reset timestamps to epoch milliseconds and handles provider-specific window shapes (Claude `five_hour`/`seven_day`/per-model, Codex `primary_window`/`secondary_window`, Copilot `quota_snapshots`, OpenCode Go `rolling`/`weekly`/`monthly`, Antigravity `windows` buckets).
+The CLI returns **used** percentages after provider normalization. The app and the `shepherd.quota.accounts` feed show the percentage **left** (`100 - used`). [`core/providers.js`](../core/providers.js) normalizes reset timestamps to epoch milliseconds and handles provider-specific window shapes (Claude `five_hour`/`seven_day`/per-model, Codex `primary_window`/`secondary_window`, Copilot `quota_snapshots`, OpenCode Go `rolling`/`weekly`/`monthly`, Antigravity `windows` buckets).
 
 ## Activity schema (`shepherd.activity`)
 
@@ -74,7 +73,8 @@ Materialized by [`core/activity.js`](../core/activity.js) from the per-terminal 
 | --- | --- | --- |
 | `accounts(shared)` | `shepherd.quota.accounts` | Accounts sorted by urgency, with `users` (full terminal addresses) and `windows` (`label`, `left`, `resets`, `span`, `out`). |
 | `events(shared)` | `shepherd.events` | Agent state transitions (up to 400 entries / 3 days). |
+| `reviewFor(shared(SHARED.checkouts), pane)` | `shepherd.git.checkouts` | Local branch, worktree flag, ahead, behind, changed file counts and reading time by machine and working directory. |
 | `reviewFor(shared(SHARED.reviews), pane)` | `shepherd.git.reviews` | Branch, PR or MR and CI for a checkout. Pass this feed as the fifth argument to `inventorySteps` to include PR details. |
-| `spaceGit(shared, id)` | `shepherd.spaces.git` | Per-space `{ branch, ahead, behind, dirty }` or `null`. |
+| `spaceGit(shared, id)` | `shepherd.spaces.git` | Legacy snapshot of the first folder in a space. Use the checkout feed for individual panes. |
 
 Always match full terminal addresses (including machine prefix) using `accountFor(accounts(shared), terminal.address)`.

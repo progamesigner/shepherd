@@ -7,7 +7,7 @@ import { folder, openWithHost } from "../../../core/platform.js";
 import { stripGlyph, tabLabel, terminalTitle, paneLabel } from "../../../core/naming.js";
 import { journal } from "../../../core/journal.js";
 import { LabelReconciler } from "../state/labels.js";
-import { SpaceState, assignColors, gitTail, chevron } from "../state/spaces.js";
+import { SpaceState, assignColors, chevron } from "../state/spaces.js";
 import { SORTS, sortOf, toggleSidebar } from "../state/sidebar.js";
 import { badgeFor, safeURL } from "../state/badges.js";
 import { descendants } from "../state/tree.js";
@@ -215,14 +215,12 @@ export default class Agents extends View {
   }
 
   badgePill(t, id, badge) {
-    const named = t[badge.color];
-    const color = badge.color?.startsWith("#") ? badge.color : typeof named === "string" ? named : t.accent;
-    return div()
-      .id(id).flex_none().px(4).h(15).flex().items_center().rounded(4).border(1).border_color(color + "66")
-      .text_size(10).font_medium().text_color(color)
-      .when(Boolean(badge.url), el => el.cursor_pointer().hover(s => s.bg(color + "1f"))
+    return h_flex().id(id).flex_none().px(2).gap(3).h(17).items_center().rounded(4).text_size(11).font_medium()
+      .when(Boolean(badge.url), el => el.cursor_pointer().hover(s => s.bg(t.hover))
         .on_click((_e, cx) => { cx.stop_propagation(); openURL(badge.url); }))
-      .tooltip(badge.title).child(div().max_w(99).truncate().child(badge.text));
+      .tooltip(badge.title)
+      .when(Boolean(badge.number), el => el.child(div().text_color(t[badge.color]).child(badge.number)))
+      .when(Boolean(badge.mark), el => el.child(div().text_color(t[badge.ink]).child(badge.mark)));
   }
 
   hoverButton(t, id, iconName, tip, action, pin = null) {
@@ -277,7 +275,7 @@ export default class Agents extends View {
       .on_mouse_down("right", this.rowMenu(ctx, tab, pane, terminal));
   }
 
-  terminalRow(t, p, ctx, at = "", grouped = false, spaceGit) {
+  terminalRow(t, p, ctx, at = "", grouped = false) {
     const key = `${at}pane-${p.pane}`;
     const terminal = ctx.terminalByAddress.get(p.terminal);
     const tabName = tabLabel(ctx.tabByID.get(p.tab), p.program);
@@ -286,7 +284,7 @@ export default class Agents extends View {
     const running = p.program && !p.program.shell && p.program.name ? p.program.name : "";
     const second = [running !== paneName && running, folder(p.cwd, home())].filter(Boolean).join(" · ") || stripGlyph(p.title);
     const isPinned = Boolean(terminal?.labels?.[LABELS.herdrPinned]);
-    const badge = badgeFor(terminal, ctx.gitFor(p), spaceGit);
+    const badge = badgeFor(terminal, ctx.gitFor(p));
     const hovered = this.hovered === key;
     const pic = icon(p.program, 16, t.dim) ?? div().size(16).flex_none().flex().items_center().justify_center()
       .rounded(4).border(1.5).border_color(t.input).text_size(7.5).font_bold().text_color(t.dim).child(">_");
@@ -332,7 +330,7 @@ export default class Agents extends View {
       .children(children);
   }
 
-  spaceHeader(t, { w, i, g, tree, cwd }, members) {
+  spaceHeader(t, { w, i, tree }, members) {
     const id = `sp-${w.id}`;
     const open = !this.folded.has(id);
     const top = members.reduce((m, it) => ((RANK[it.status] ?? 0) > (RANK[m] ?? 0) ? it.status : m), null);
@@ -344,15 +342,7 @@ export default class Agents extends View {
       .border_1().border_color(t.border).shadow_md().text_color(t.foreground)
       .child(div().text_size(13).font_semibold().child(w.name))
       .when(Boolean(w.machine), el => el.child(row("Machine", w.machine)))
-      .when(Boolean(cwd), el => el.child(row("Folder", cwd)))
-      .when(Boolean(g), el => el
-        .child(div().h(1).bg(t.border))
-        .child(row("Repository", g.name))
-        .child(row("Branch", g.branch ?? "Detached HEAD"))
-        .when(Boolean(g.linked), el => el.child(row("Checkout", "Linked worktree")))
-        .when(g.ahead > 0, el => el.child(row("Ahead", g.ahead)))
-        .when(g.behind > 0, el => el.child(row("Behind", g.behind)))
-        .child(row("Changed files", g.dirty)));
+      .when(Boolean(w.folder), el => el.child(row("Folder", w.folder)));
     return h_flex().relative().w_full().id(id).mt(4).h(28).px(8).flex_none().gap(8).items_center().rounded(8)
       .cursor_pointer().hover(s => s.bg(t.hover))
       .when(this.pressed === i && this.over !== i, el => el.opacity(0.5))
@@ -382,7 +372,6 @@ export default class Agents extends View {
             .child(div().size(8).rounded_full().bg(this.avatarFill(t, w.id)))).content(details))
       .child(div().flex_none().max_w(120).truncate().font_medium().text_color(w.active ? t.foreground : t.muted).child(w.name))
       .child(div().flex_1())
-      .when(Boolean(g?.ahead || g?.behind || g?.dirty), el => el.child(gitTail(t, g)))
       .when(!open && members.length > 0, el => el.child(div().flex_none().text_size(11).text_color(t[top] ?? t.dim).child(String(members.length))))
       .child(button(`sp-new-${w.id}`, "New terminal or agent here", svg("mods/workspace-chrome/plus.svg").size(13), () => {
         run("space.select", { id: w.id });
@@ -495,9 +484,9 @@ export default class Agents extends View {
     const pinned = list.filter(a => a.pinned);
     const rest = list.filter(a => !a.pinned);
 
-    const withKids = (a, i, at = "", grouped = false, spaceGit) => {
+    const withKids = (a, i, at = "", grouped = false) => {
       const subs = collapsed ? [] : children(a.address);
-      const r = row(a, i, subs, at, grouped, spaceGit);
+      const r = row(a, i, subs, at, grouped);
       const forced = subs.some(s => kidStatus(s.t, this.listed) === "blocked");
       if (helpersFolded(a.address) && !forced) return [r];
       return [r, ...subs.map(s => this.subRow(t, s, shown))];
@@ -510,15 +499,15 @@ export default class Agents extends View {
       const open = forced || !helpersFolded(a.address);
       return div().id(`fold-${a.address}`).flex_none().flex().items_center().rounded(4).text_size(11)
         .when(open, el => el.size(18).justify_center())
-        .when(!open, el => el.min_w(42).h(18).px(3).gap(3).justify_end())
+        .when(!open, el => el.h(18).px(2).gap(1).justify_end())
         .text_color(open ? t.dim : (t[top] ?? t.dim))
         .when(!forced, el => el.cursor_pointer().hover(s => s.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => { cx.stop_propagation(); setHelpersFolded(a.address, open); cx.notify(); }))
-        .when(!open, el => el.child(div().flex_1().text_right().child(String(subs.length))))
+        .when(!open, el => el.child(div().flex_none().child(String(subs.length))))
         .when(!forced, el => el.child(svg(`mods/workspace-chrome/chevron-${open ? "down" : "right"}.svg`).size(11).flex_none()));
     };
 
-    const row = (a, i, subs = [], at = "", grouped = false, spaceGit) => {
+    const row = (a, i, subs = [], at = "", grouped = false) => {
       const hk = at + a.address;
       const pic = icon(a.program, 16, t.foreground);
       if (collapsed) {
@@ -543,7 +532,7 @@ export default class Agents extends View {
       const act = readActivity(terminal);
       const actText = act && act.phase !== "idle" ? summarizeActivity(act) : null;
       const tip = [actText, act?.streak > 0 ? `${act.streak} failures in a row` : null, other].filter(Boolean).join(" · ");
-      const badge = badgeFor(terminal, ctx.gitFor(pane), spaceGit);
+      const badge = badgeFor(terminal, ctx.gitFor(pane));
       const hovered = this.hovered === hk;
       const forced = subs.some(s => kidStatus(s.t, this.listed) === "blocked");
       return this.paneRow(t, ctx, { id: `ag-${hk}`, key: hk, pane: a.pane, tab: a.tab, terminal: a.address, grouped, tooltip: tip, focused: a.focused })
@@ -576,7 +565,7 @@ export default class Agents extends View {
     const termPanes = allPanes.filter(p => p.terminal && !agentPane.has(p.pane) && tabByID.has(p.tab));
     const item = a => ({ a, status: a.status });
     const draw = (it, i) => (it.head ? [this.tabHead(t, it.head, ctx, it.count)]
-      : it.a ? withKids(it.a, i, it.at, it.grouped, it.spaceGit) : [this.terminalRow(t, it.p, ctx, it.at, it.grouped, it.spaceGit)]);
+      : it.a ? withKids(it.a, i, it.at, it.grouped) : [this.terminalRow(t, it.p, ctx, it.at, it.grouped)]);
     const pinnedItems = [...pinned.map(a => ({ ...item(a), at: "pin:" })), ...termPanes.filter(isPinnedPane).map(p => ({ p, at: "pin:" }))];
     const address = it => it.a ? it.a.address : it.p.terminal;
     const saved = JSON.parse(localStorage.getItem("pins.order") ?? "[]");
@@ -609,17 +598,17 @@ export default class Agents extends View {
       const byPane = new Map(list.map(a => [a.pane, a]));
       const placed = new Set();
       const ordered = this.sp.ordered(allSpaces, allPanes);
-      const membersOf = (w, spaceGit) => (w.tabs ?? []).flatMap(tab => {
+      const membersOf = w => (w.tabs ?? []).flatMap(tab => {
         const rows = (byTab.get(tab.id) ?? []).flatMap(p => {
           const a = byPane.get(p.pane);
-          if (a) { placed.add(a.address); return [{ ...item(a), spaceGit }]; }
-          return p.terminal && !agentPane.has(p.pane) ? [{ p, spaceGit }] : [];
+          if (a) { placed.add(a.address); return [item(a)]; }
+          return p.terminal && !agentPane.has(p.pane) ? [{ p }] : [];
         });
         if (!multi.has(tab.id) || rows.length === 0) return rows;
         return [{ head: tab, count: paneCount.get(tab.id) }, ...rows.map(it => ({ ...it, grouped: true }))];
       });
       const drawSpace = r => {
-        const members = membersOf(r.w, r.g);
+        const members = membersOf(r.w);
         const tabs = (r.w.tabs ?? []).map(tab => tab.id);
         const open = !this.folded.has(`sp-${r.w.id}`) && members.length > 0;
         return [

@@ -27,7 +27,7 @@ All tightly coupled workspace chrome lives in `mods/shepherd-workspace`, dispatc
 | `quota` | [`views/quota.js`](../mods/shepherd-workspace/views/quota.js) | Sidebar footer quota bar, machine switcher, and Usage dialog |
 | `tabs` | [`views/tabs.js`](../mods/shepherd-workspace/views/tabs.js) | Top toolbar, tab picker, chat toggle, right-panel toggles, screen actions |
 | `pane` | [`views/pane.js`](../mods/shepherd-workspace/views/pane.js) | Terminal pane header and context hover card |
-| `menu` | [`views/menu.js`](../mods/shepherd-workspace/views/menu.js) | Context menus and inline badge editor |
+| `menu` | [`views/menu.js`](../mods/shepherd-workspace/views/menu.js) | Context menus |
 
 Background state and reconciliation inside `shepherd-workspace` are separated from rendering under [`mods/shepherd-workspace/state/`](../mods/shepherd-workspace/state):
 

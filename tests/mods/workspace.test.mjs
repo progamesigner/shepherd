@@ -83,7 +83,7 @@ const cx = {
 };
 
 test("Fast comes from the hook while PR and CI follow the pane checkout", async () => {
-  const { header, contextCard, prPill } = await import("../../core/card.js");
+  const { header, contextCard } = await import("../../core/card.js");
   const { badgeFor } = await import("../../mods/shepherd-workspace/state/badges.js");
   const session = { model: "demo", effort: "high", fast: true };
   const term = { labels: { "shepherd.session": JSON.stringify(session) } };
@@ -93,18 +93,19 @@ test("Fast comes from the hook while PR and CI follow the pane checkout", async 
   const view = header(pane, term);
   const start = labels.length;
   contextCard(theme(), "demo", "t1", view.session, null, Date.now());
-  prPill(theme(), "test-pr", view.pr);
+  const { reviewFor } = await import("../../core/protocol.js");
+  const at = p => reviewFor(store.get("shepherd.git.reviews"), p);
   assert.ok(labels.slice(start).includes("High"));
   assert.ok(labels.slice(start).includes("⚡ Fast"));
-  assert.ok(labels.slice(start).includes("#42"));
-  assert.equal(badgeFor(term, git).text, "#42 ✓");
+  assert.equal(badgeFor(term, at(pane)).number, "#42");
+  assert.equal(badgeFor(term, git).mark, "✓");
   assert.match(badgeFor(term, git).title, /Approved/);
-  assert.equal(header({ ...pane, branch: "other" }, term).pr, null);
-  assert.equal(header({ ...pane, terminal: "remote/t1" }, term).pr, null);
+  assert.equal(at({ ...pane, branch: "other" }), null);
+  assert.equal(at({ ...pane, terminal: "remote/t1" }), null);
   store.clear();
 });
 
-test("context and quota cards display used percentages and reading times", async () => {
+test("context and quota cards display context used, quota left and reading times", async () => {
   const { contextCard } = await import("../../core/card.js");
   const now = Date.parse("2026-12-30T02:00:00Z");
   const start = labels.length;
@@ -112,13 +113,13 @@ test("context and quota cards display used percentages and reading times", async
     { name: "demo", at: now - 60000, windows: [{ label: "5h", left: 25, resets: now + 3600000, span: 18000000 }] }, now);
   const shown = labels.slice(start).map(String).join(" ");
   assert.match(shown, /40%/);
-  assert.match(shown, /75%/);
-  assert.doesNotMatch(shown, /25% left/);
+  assert.match(shown, /25%/);
+  assert.doesNotMatch(shown, /75%/);
   assert.match(shown, /2m/);
   assert.match(shown, /1m/);
 });
 
-test("context and quota details never display remaining values or forecasts", async () => {
+test("context details avoid inferred free tokens and quota forecasts", async () => {
   const { contextCard } = await import("../../core/card.js");
   const now = Date.parse("2026-12-30T02:00:00Z");
   const start = labels.length;
@@ -157,7 +158,7 @@ test("quota dialog does not display a textual exhaustion forecast", () => {
   assert.doesNotMatch(labels.slice(start).map(String).join(" "), /May run out early/);
 });
 
-test("quota sidebar and details display used values without changing the shared feed", () => {
+test("quota sidebar and details display remaining values without changing the shared feed", () => {
   currentProps = { view: "quota" };
   const view = new ShepherdWorkspace();
   view.init(currentProps, cx);
@@ -168,9 +169,9 @@ test("quota sidebar and details display used values without changing the shared 
   view.impl.compact(theme(), { key: "account", provider: "claude", at: now - 120000, windows: [window] });
   view.impl.cell(theme(), "window", window, now);
   const shown = labels.slice(start).map(String).join(" ");
-  assert.match(shown, /75%/);
+  assert.match(shown, /25%/);
   assert.match(shown, /2m/);
-  assert.doesNotMatch(shown, /25%/);
+  assert.doesNotMatch(shown, /75%/);
 });
 
 test("ShepherdWorkspace dispatches brand, agents, quota, tabs, pane, and menu views", () => {
@@ -278,7 +279,7 @@ test("sub-agent button releases the count space when expanded", () => {
   instance.render(cx);
   const foldNode = nodes.get("fold-t1");
   assert.ok(foldNode);
-  assert.ok(foldNode.calls.includes("min_w"));
+  assert.ok(!foldNode.calls.includes("min_w"));
   assert.ok(foldNode.calls.includes("justify_end"));
   assert.equal(foldNode.children.length, 2);
   assert.deepEqual(foldNode.children[0].children, ["2"]);
@@ -653,6 +654,9 @@ test("review lookups share one request per branch and ignore results after a swi
   await Promise.all(jobs);
   state.share();
   assert.equal(requests, 2);
+  const local = store.get("shepherd.git.checkouts");
+  assert.equal(local['["remote","/repo/sub"]'].branch, "second");
+  assert.equal(local['["remote","/repo/sub"]'].at, now);
   const reviews = Object.values(store.get("shepherd.git.reviews"));
   assert.equal(reviews.length, 2);
   assert.ok(reviews.every(r => r.branch === "second" && r.pr.n === 2));
@@ -661,6 +665,7 @@ test("review lookups share one request per branch and ignore results after a swi
   for (const key of keys) await state.check(key, host);
   state.share();
   assert.deepEqual(store.get("shepherd.git.reviews"), {});
+  assert.deepEqual(store.get("shepherd.git.checkouts"), {});
 });
 
 test("usage follows the CLI login on each machine and coalesces duplicate terminals", async () => {
@@ -685,4 +690,54 @@ test("usage follows the CLI login on each machine and coalesces duplicate termin
   const accounts = store.get("shepherd.quota.accounts");
   assert.deepEqual(accounts.find(a => a.key === "claude:shared").users, ["two/t1"]);
   assert.deepEqual(accounts.find(a => a.key === "claude:changed").users, ["one/t1", "one/t2"]);
+});
+
+test("toolbar follows the focused checkout even when both branches are main", () => {
+  currentProps = { view: "tabs" };
+  currentSpaces = [{ id: "s", active: true, tabs: [{ id: "tab", active: true }] }];
+  currentPanes = ["a", "b"].map(pane => ({ pane, terminal: pane, tab: "tab", cwd: "/" + pane, branch: "main", focused: pane === "b" }));
+  currentTerminals = [];
+  store.set("shepherd.spaces.git", { s: { branch: "main", dirty: 23 } });
+  store.set("shepherd.git.checkouts", { '[null,"/b"]': { branch: "main", dirty: 7, ahead: 3 } });
+  store.set("shepherd.git.reviews", { '[null,"/b"]': { branch: "main", pr: { n: 9, kind: "pr", title: "Selected" },
+    ci: { state: "failure", passed: 4, total: 5 } } });
+  currentTerminals = [{ address: "b", labels: { "shepherd.issue": '{"n":42}', "shepherd.preview": "https://example.com" } }];
+  const tabs = new ShepherdWorkspace();
+  tabs.init(currentProps, cx);
+  const start = labels.length;
+  tabs.render(cx);
+  for (const expected of ["7", "↑3", "Selected", "#9", "✕", "4 / 5", "Issue #42", "↗"]) {
+    assert.ok(labels.slice(start).includes(expected), expected);
+  }
+  assert.ok(!labels.slice(start).includes("23"));
+  store.clear();
+});
+
+test("quota trigger shows remaining limits, warns at 80% context and drops expired windows", async () => {
+  const { usageCard } = await import("../../core/card.js");
+  const now = Date.now();
+  const trigger = (ctx, at) => {
+    usageCard(theme(), "limits", { name: "Test", id: "t1", session: { ctx }, acct: { at, windows: [
+      { label: "5h", left: 82 }, { label: "expired", left: 1, resets: now - 1 }, { label: "7d", left: 42 },
+    ] } }, now);
+    const text = node => typeof node === "string" ? node : node.children.map(text).join(" ");
+    return text(nodes.get("limits-t"));
+  };
+  assert.match(trigger(7, now), /5h.*82%.*7d.*42%/);
+  assert.doesNotMatch(trigger(79, now), /79%|expired|⚠/);
+  assert.match(trigger(80, now), /⚠ ctx 80%/);
+  assert.match(trigger(7, now - 31 * 60000), /⚠ 31m/);
+});
+
+test("sidebar menu keeps address and rename actions without the badge editor", () => {
+  currentProps = { view: "menu", tab: "pane", target: { pane: "p", terminal: "t" } };
+  currentPanes = [{ pane: "p", terminal: "t" }];
+  currentTerminals = [{ address: "t", labels: { "shepherd.badge": "old" } }];
+  const menu = new ShepherdWorkspace();
+  menu.init(currentProps, cx);
+  const start = labels.length;
+  menu.render(cx);
+  assert.ok(labels.slice(start).includes("Copy address"));
+  assert.ok(labels.slice(start).includes("Rename"));
+  assert.doesNotMatch(labels.slice(start).join(" "), /badge/i);
 });

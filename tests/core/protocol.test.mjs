@@ -77,26 +77,27 @@ test("git status and checkout parse branch counts and worktree identity", async 
     return { code: 0, stdout: "/work/wt\n/work/main/.git\n", stderr: "" };
   };
   const s = await status(exec, { on: "m1", cwd: "/work/wt" });
-  assert.deepEqual(s.info, { branch: "feat", ahead: 2, behind: 1, dirty: 1 });
+  assert.deepEqual(s.info, { branch: "feat", ahead: 2, behind: 1, dirty: 1, staged: 0, unstaged: 1, untracked: 0, conflicts: 0 });
   const c = await checkout(exec, { on: "m1", cwd: "/work/wt" });
   assert.equal(c.info.linked, true);
   assert.equal(c.info.name, "main");
 });
 
-test("badges prioritize custom, issue, PR+CI, preview, diff, and worktree safely", () => {
-  const explicit = badgeFor({ labels: { "shepherd.badge": JSON.stringify({ text: "A".repeat(40), url: "javascript:alert(1)" }) } });
-  assert.equal(explicit.text.length, 24);
-  assert.equal(explicit.url, null);
-
-  const prCi = badgeFor({ labels: { "shepherd.ci": JSON.stringify({ state: "passed" }) } },
-    { pr: { n: 42, state: "approved", url: "https://example.com/pr/42" } });
-  assert.equal(prCi.text, "#42 ✓");
-  assert.equal(prCi.color, "done");
-
-  const sharedGit = { dirty: 3, linked: true };
-  assert.equal(badgeFor({ labels: {} }, sharedGit, sharedGit), null);
-  assert.equal(badgeFor({ labels: {} }, { dirty: 3 }, null).text, "Diff ±3");
-  assert.equal(badgeFor({ labels: {} }, { dirty: 0, linked: true }, null).text, "Worktree");
+test("sidebar shows only requests and actionable branch CI", () => {
+  const term = { labels: { "shepherd.badge": "old", "shepherd.issue": '{"n":42}', "shepherd.preview": "https://example.com" } };
+  assert.equal(badgeFor(term, { dirty: 3, linked: true }), null);
+  const git = { ci: { state: "success" } };
+  assert.equal(badgeFor(term, git), null);
+  assert.equal(badgeFor(term, git, true).mark, "✓");
+  assert.equal(badgeFor(term, { ci: { state: "pending" } }).mark, "◌");
+  git.pr = { kind: "mr", n: 42, state: "approved", url: "javascript:alert(1)" };
+  term.labels["shepherd.ci"] = '{"state":"failed"}';
+  const b = badgeFor(term, git);
+  assert.equal(b.number, "!42");
+  assert.equal(b.color, "ansi2");
+  assert.equal(b.mark, "✕");
+  assert.equal(b.ink, "ansi1");
+  assert.equal(b.url, null);
 });
 
 test("descendants keeps branch lines while ignoring finished helpers and cycles", () => {
@@ -109,4 +110,10 @@ test("descendants keeps branch lines while ignoring finished helpers and cycles"
   ]);
   const rows = kids("t1");
   assert.deepEqual(rows.map(r => [r.t.address, r.lines]), [["t2", ["└"]], ["t3", ["", "└"]]]);
+});
+
+test("a file can be both staged and unstaged without counting twice", async () => {
+  const exec = async () => ({ code: 0, stdout: "1 MM file\n2 R. rename\n? new\nu UU conflict\n" });
+  const { info } = await status(exec, {});
+  assert.deepEqual([info.dirty, info.staged, info.unstaged, info.untracked, info.conflicts], [4, 2, 1, 1, 1]);
 });

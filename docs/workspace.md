@@ -4,7 +4,7 @@
 
 ## Find a terminal
 
-Choose **Grouped by space** to see machines, spaces and their tabs. Each space shows commits ahead and behind and uncommitted changes. Hover over the icon beside the space name to see the folder, repository and branch. Click **+** to add a tab or fold the space to see a count of hidden rows.
+Choose **Grouped by space** to see machines, spaces and their tabs. Hover over the space icon to see its machine and configured folder. Click **+** to add a tab or fold the space to see a count of hidden rows.
 
 Choose **Priority** to sort agents by urgency. Plain terminals appear below them. In either view, click a row to focus its pane. Use the chevron in the toolbar to switch tabs in the current space or drag them into a new order.
 
@@ -16,30 +16,30 @@ A red ⚠ means the agent needs your input. Hover over the row to see the snooze
 | Reorder pinned items | Drag a row within **Pinned**. Shepherd remembers the order in both views and keeps each space’s tab order unchanged. |
 | Come back to an agent later | Snooze it for an hour, until tonight or until tomorrow morning. It wakes early if it needs you or finishes. |
 | Copy details for another agent | Right-click and choose **Copy for agent**. Each line gives the task name, address and folder. Copying folders alone removes duplicates. |
-| Add a badge | Right-click the row. For a split tab, choose the pane. Enter up to 24 characters. |
 | Close a pane or tab | Right-click its row and choose the close action. |
 
-Each row shows one badge. Clearing a custom badge restores the first available automatic badge in this order.
+The sidebar shows the open GitHub PR (`#42`) or GitLab MR (`!42`). The number is gray for drafts, green for approvals, red for requested changes and blue otherwise. A separate mark shows CI status. Hover for the review decision and CI status. Click to open the request or run.
 
-1. Issue, then pull or merge request with CI status
-2. CI status alone
-3. Preview link
-4. Changed file count, then worktree
+| CI status | With a request | Without a request |
+| --- | --- | --- |
+| Passed | `#42 ✓` | Hidden |
+| Pending | `#42 ◌` | `◌` |
+| Failed | `#42 ✕` | `✕` |
+| No reading | `#42` | Hidden |
 
-Agents and scripts can [supply badges and links](data.md#terminal-labels). The viewing computer must be able to reach a badge's URL.
+Version 2.3 removes the custom badge editor and ignores `shepherd.badge`. Scripts can still [set CI status, an issue or a preview link](data.md#terminal-labels).
 
 ## Read the header
 
-A single pane uses the toolbar for its name, folder, Git status, pull request and agent details. Enable **Single pane header** to give it a separate header. Split tabs show a header on each pane.
+The toolbar follows the focused pane or the terminal shown in Chat. Each pane can have a different checkout, even when branches share a name. The Git control shows the branch, commits ahead and behind, changed file count, [request and CI](integrations.md#pull-requests-and-ci), including successful branch runs. A warning marks a local or reported merge conflict. Issue and preview links appear beside it.
 
-For [pull requests and CI](integrations.md#pull-requests-and-ci), Shepherd checks the branch in each pane’s working directory. You can use these badges without an agent or a status line.
+Hover over Git to see staged, unstaged, untracked and conflicted files. A file can have both staged and unstaged edits. When available, the card shows the request title, review decision, merge status, GitHub check totals and reading ages. GitHub checks marked skipped or neutral count as passing. GitLab reports the pipeline status.
 
-Double-click the pane name to rename it or its terminal ID to copy the address. Hover over the context bar for token counts, model, effort, fast mode, cache hits and quota details when available.
+A single pane uses the toolbar by default. Enable **Single pane header** for separate pane controls. Split panes show their folders, branches and any custom names. Right-click a sidebar row to rename a pane or copy its address.
 
-- **Context** measures how much of the model's window you have used. The warning starts at 80%.
-- **Quota** measures how much you have used. A window at or above 70% appears beside the context bar. Click the sidebar quota for [all accounts](integrations.md#quota-probes-shepherd-usage).
+The toolbar or pane header shows **quota left** for up to two windows. Yellow means 20–50% remains and red means less than 20%. Readings older than 30 minutes are stale. Click the sidebar quota to see [all accounts](integrations.md#quota-probes-shepherd-usage).
 
-Both percentages show the age of the reading, such as `2m` or `1h`, without a text suffix. `–` means the reading time is unavailable. Quota windows also show the time until reset where available. Context time comes from the source record, not from when Shepherd last checked it; older agents may not supply it.
+Hover over the quota or info icon for reset times, terminal ID, model, effort, speed, cache hits and **context used**. At 80% the header also warns about context. Codex excludes a 12,000-token baseline from its percentage, so it can differ from the raw token ratio. The age beside each reading comes from its source. A dash means the time is unknown.
 
 ## Switch between terminal and chat
 
