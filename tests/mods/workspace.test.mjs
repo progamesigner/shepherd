@@ -13,6 +13,7 @@ let currentTerminals = [];
 let currentAgents = [];
 let currentLayout = null;
 let currentProps = {};
+let currentWindow = { active: true, platform: "linux", buttons: false };
 let execCalls = [];
 let execImpl = async () => ({ code: 0, stdout: "{}", stderr: "" });
 
@@ -36,7 +37,7 @@ let agentOrder;
 export const setAgentOrder = order => { agentOrder = order; };
 export const theme = () => ({ background: "#111", foreground: "#eee", muted: "#999", dim: "#666", border: "#333", hover: "#222", selected: "#2a2a2a", popover: "#181818", chrome: "#141414", accent: "#5b8def", working: "#e3814f", blocked: "#d9649a", done: "#3fae6a", ansi1: "#d9649a", ansi2: "#3fae6a", ansi3: "#e3814f", ansi4: "#5b8def", input: "#444", raised: "#202020" });
 export const props = () => currentProps;
-export const window = () => ({ active: true, platform: "linux", buttons: false });
+export const window = () => currentWindow;
 export const layout = () => currentLayout;
 export const layoutOptions = () => ({ sidebar_button: "hide", space_marks: "color", helpers: "show", lone_header: "hide" });
 export const settings = () => ({ zoom: 1 });
@@ -379,8 +380,9 @@ test("LabelReconciler renames tab for direct pane terminal, clears label, and wa
   commands.length = 0;
   notifications.length = 0;
   hcCalls.length = 0;
+  currentWindow = { active: true, platform: "linux", buttons: false };
   const labels = new LabelReconciler();
-  const sp = [{ id: "s1", name: "hq", tabs: [{ id: "tb1", name: "1" }] }];
+  const sp = [{ id: "s1", name: "hq", active: true, tabs: [{ id: "tb1", name: "1", active: true }] }];
   const ps = [{ pane: "p1", tab: "tb1", terminal: "t1" }];
   const ts = [
     { address: "t1", state: "live", labels: { "shepherd.tab-name": "Debug" } },
@@ -411,6 +413,125 @@ test("LabelReconciler renames tab for direct pane terminal, clears label, and wa
   await new Promise(r => setTimeout(r, 10));
   assert.equal(notifications.length, 1);
   assert.match(notifications[0].body, /Conflicting shepherd\.tab-name requests/);
+});
+
+test("LabelReconciler defers inactive and non-focused screens so only one screen renames a tab", async () => {
+  commands.length = 0;
+  notifications.length = 0;
+  hcCalls.length = 0;
+  const timers = [];
+  const timedCx = {
+    ...cx,
+    timer: { every() {}, after(ms, fn) { timers.push({ ms, fn }); } },
+  };
+  const liveSpaces = [{ id: "s1", name: "hq", machine: "remote", active: true, tabs: [
+    { id: "tb1", name: "1", active: false },
+    { id: "tb2", name: "other", active: true },
+  ] }];
+  const livePanes = [{ pane: "p1", tab: "tb1", terminal: "remote/t1" }];
+  const liveTerminals = [{ address: "remote/t1", state: "live", labels: { "shepherd.tab-name": "Fix race" } }];
+  currentSpaces = liveSpaces;
+  currentPanes = livePanes;
+  currentTerminals = liveTerminals;
+
+  // Screen B is active on a different tab, so it defers instead of racing Screen A.
+  currentWindow = { active: true, platform: "linux", buttons: false };
+  const screenB = new LabelReconciler({ random: () => 0 });
+  screenB.observe(timedCx, liveTerminals, livePanes, liveSpaces);
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(commands, []);
+  assert.equal(timers.length, 1);
+  assert.ok(timers[0].ms >= 1000);
+
+  // Screen C is in the background, so it defers even longer than Screen B.
+  currentWindow = { active: false, platform: "linux", buttons: false };
+  const screenC = new LabelReconciler({ random: () => 0 });
+  screenC.observe(timedCx, liveTerminals, livePanes, liveSpaces);
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(commands, []);
+  assert.equal(timers.length, 2);
+  assert.ok(timers[1].ms > timers[0].ms);
+
+  // Even the periodic reconcile on an inactive screen must not bypass deferral.
+  screenC.reconcile(timedCx, liveTerminals, livePanes, liveSpaces);
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(commands, []);
+
+  // Once Screen A's rename syncs in, Screen B and Screen C cancel their rename timers.
+  liveSpaces[0].tabs[0].name = "Fix race";
+  currentWindow = { active: true, platform: "linux", buttons: false };
+  screenB.observe(timedCx, liveTerminals, livePanes, liveSpaces);
+  currentWindow = { active: false, platform: "linux", buttons: false };
+  screenC.observe(timedCx, liveTerminals, livePanes, liveSpaces);
+  timers[0].fn(timedCx);
+  timers[1].fn(timedCx);
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(commands, []);
+  assert.deepEqual(hcCalls, []);
+});
+
+test("LabelReconciler falls back on an inactive screen when no other screen renames, and upgrades on focus", async () => {
+  commands.length = 0;
+  notifications.length = 0;
+  hcCalls.length = 0;
+  const timers = [];
+  const timedCx = {
+    ...cx,
+    timer: { every() {}, after(ms, fn) { timers.push({ ms, fn }); } },
+  };
+  currentSpaces = [{ id: "s1", name: "hq", machine: "remote", active: true, tabs: [{ id: "tb1", name: "1", active: true }] }];
+  currentPanes = [{ pane: "p1", tab: "tb1", terminal: "remote/t1" }];
+  currentTerminals = [{ address: "remote/t1", state: "live", labels: { "shepherd.tab-name": "Solo" } }];
+  currentWindow = { active: false, platform: "linux", buttons: false };
+
+  const labels = new LabelReconciler({ random: () => 0 });
+  labels.observe(timedCx, currentTerminals, currentPanes, currentSpaces);
+  assert.deepEqual(commands, []);
+  assert.equal(timers.length, 1);
+
+  // When the fallback timer fires and nobody renamed it yet, this screen performs the rename.
+  timers[0].fn(timedCx);
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(commands, [["tab.rename", { id: "tb1", name: "Solo" }]]);
+
+  // If the user focuses the window while a rename is still deferred, it upgrades and runs immediately.
+  commands.length = 0;
+  timers.length = 0;
+  currentTerminals = [{ address: "remote/t1", state: "live", labels: { "shepherd.tab-name": "Urgent" } }];
+  labels.observe(timedCx, currentTerminals, currentPanes, currentSpaces);
+  assert.deepEqual(commands, []);
+  assert.equal(timers.length, 1);
+  currentWindow = { active: true, platform: "linux", buttons: false };
+  labels.observe(timedCx, currentTerminals, currentPanes, currentSpaces);
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(commands, [["tab.rename", { id: "tb1", name: "Urgent" }]]);
+});
+
+test("LabelReconciler defers space.new on inactive screens and cancels when another screen creates the space", async () => {
+  commands.length = 0;
+  notifications.length = 0;
+  hcCalls.length = 0;
+  const timers = [];
+  const timedCx = {
+    ...cx,
+    timer: { every() {}, after(ms, fn) { timers.push({ ms, fn }); } },
+  };
+  currentSpaces = [{ id: "s1", name: "hq", machine: "remote", active: true, tabs: [] }];
+  currentPanes = [];
+  currentTerminals = [{ address: "remote/t9", state: "live", cwd: "/repo", labels: { "shepherd.space-name": "NewSpace" } }];
+  currentWindow = { active: false, platform: "linux", buttons: false };
+
+  const labels = new LabelReconciler({ random: () => 0 });
+  labels.observe(timedCx, currentTerminals, currentPanes, currentSpaces);
+  assert.deepEqual(commands, []);
+  assert.equal(timers.length, 1);
+
+  // Another screen creates NewSpace before this screen's timer fires.
+  currentSpaces.push({ id: "remote/s2", name: "NewSpace", machine: "remote", active: false, tabs: [] });
+  timers[0].fn(timedCx);
+  await new Promise(r => setTimeout(r, 10));
+  assert.deepEqual(commands, []);
+  currentWindow = { active: true, platform: "linux", buttons: false };
 });
 
 test("Chat toolbar shows only the target pane's branch and folder in a split tab", () => {

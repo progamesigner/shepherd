@@ -1,30 +1,77 @@
 // Reconciles terminal label requests (shepherd.tab-name, shepherd.space-name) with Herdr spaces and tabs.
 
 import { LABELS, oneLine } from "../../../core/protocol.js";
-import { hc, notify, run } from "herdr";
+import { hc, notify, panes, run, spaces, terminals, window } from "herdr";
 
 const TAB_NAME_LABELS = [LABELS.tabName, LABELS.legacyTabName];
 
 export class LabelReconciler {
-  constructor() {
+  constructor({ random = Math.random } = {}) {
+    this.random = random;
     this.tabNameObserved = new Map();
     this.tabNamePending = new Map();
+    this.tabNameTimers = new Map();
     this.tabNameBusy = new Set();
     this.tabNameNotified = new Map();
     this.spaceNamePending = new Map();
+    this.spaceNameTimers = new Map();
     this.spaceNameBusy = new Set();
     this.spaceNameNotified = new Set();
     this.defaultTabs = new Map();
   }
 
   reconcile(cx, allTerminals, allPanes, allSpaces) {
-    this.processTabNameRequests(cx, allTerminals, allPanes, allSpaces);
-    this.processSpaceNameRequests(cx, allTerminals, allSpaces, allPanes);
+    for (const tabID of this.tabNameObserved.keys()) {
+      if (!this.tabNameTimers.has(tabID)) this.tabNameObserved.delete(tabID);
+    }
+    this.observe(cx, allTerminals, allPanes, allSpaces);
   }
 
   observe(cx, allTerminals, allPanes, allSpaces) {
     this.observeTabNameRequests(cx, this.collectTabNameRequests(allTerminals, allPanes, allSpaces));
     this.processSpaceNameRequests(cx, allTerminals, allSpaces, allPanes);
+  }
+
+  jitter(span) {
+    return span > 0 ? Math.floor(this.random() * span) : 0;
+  }
+
+  // Only the screen actively viewing the target tab mutates layout immediately; others defer.
+  tabActionDelay(tabID, group, kind) {
+    if (kind === "clear") return this.tabNamePending.has(tabID) ? 0 : 3000 + this.jitter(1500);
+    const active = Boolean(window()?.active);
+    if (active && group.space?.active && group.tab?.active) return 0;
+    if (active && group.space?.active) return 1500 + this.jitter(1000);
+    if (active) return 3500 + this.jitter(1500);
+    return 6000 + this.jitter(2500);
+  }
+
+  spaceActionDelay(key, group, allSpaces, kind) {
+    const active = Boolean(window()?.active);
+    const activeSpace = allSpaces.find(s => s.active);
+    const sameMachine = activeSpace ? (activeSpace.machine ?? null) === group.machine : !group.machine;
+    if (kind === "join") return this.spaceNamePending.has(key) || (active && sameMachine) ? 0 : 3000 + this.jitter(1500);
+    if (active && sameMachine) return 0;
+    if (active) return 2500 + this.jitter(1500);
+    return 5500 + this.jitter(2500);
+  }
+
+  scheduleTimer(cx, timers, key, signature, kind, delay, action) {
+    if (delay <= 0) {
+      timers.delete(key);
+      action(cx, false);
+      return;
+    }
+    const due = Date.now() + delay;
+    const existing = timers.get(key);
+    if (existing && existing.kind === kind && existing.signature === signature && existing.due <= due) return;
+    const token = {};
+    timers.set(key, { signature, kind, due, token });
+    cx.timer.after(delay, cx => {
+      if (timers.get(key)?.token !== token) return;
+      timers.delete(key);
+      action(cx, true);
+    });
   }
 
   collectSpaceNameRequests(allTerminals) {
@@ -47,35 +94,50 @@ export class LabelReconciler {
     this.closeDefaultTabs(allSpaces, allPanes);
     const groups = this.collectSpaceNameRequests(allTerminals);
     for (const key of this.spaceNamePending.keys()) if (!groups.has(key)) this.spaceNamePending.delete(key);
+    for (const key of this.spaceNameTimers.keys()) if (!groups.has(key)) this.spaceNameTimers.delete(key);
     for (const key of this.spaceNameNotified) if (!groups.has(key)) this.spaceNameNotified.delete(key);
     for (const [key, group] of groups) {
       if (this.spaceNameBusy.has(key)) continue;
       const space = allSpaces.find(s => s.name === group.name && (s.machine ?? null) === group.machine);
-      if (space) {
-        if (this.spaceNamePending.get(key)?.attempts && !this.defaultTabs.has(space.id)) {
-          this.defaultTabs.set(space.id, { tabs: (space.tabs ?? []).map(tab => tab.id), at: Date.now() });
+      const kind = space ? "join" : "create";
+      const signature = JSON.stringify([kind, space?.id ?? null, group.addresses]);
+      const delay = this.spaceActionDelay(key, group, allSpaces, kind);
+      this.scheduleTimer(cx, this.spaceNameTimers, key, signature, kind, delay, (cx, deferred) => {
+        const liveSpaces = deferred ? spaces() : allSpaces;
+        const liveGroup = deferred ? this.collectSpaceNameRequests(terminals()).get(key) : group;
+        if (!liveGroup || this.spaceNameBusy.has(key)) return;
+        const liveSpace = liveSpaces.find(s => s.name === liveGroup.name && (s.machine ?? null) === liveGroup.machine);
+        if (liveSpace) {
+          if (this.spaceNamePending.get(key)?.attempts && !this.defaultTabs.has(liveSpace.id)) {
+            this.defaultTabs.set(liveSpace.id, { tabs: (liveSpace.tabs ?? []).map(tab => tab.id), at: Date.now() });
+          }
+          cx.spawn(async cx => this.joinSpace(cx, key, liveGroup, liveSpace));
+          return;
         }
-        cx.spawn(async cx => this.joinSpace(cx, key, group, space));
-        continue;
-      }
-      const pending = this.spaceNamePending.get(key) ?? { attempts: 0, at: 0 };
-      if (pending.at && Date.now() - pending.at < 10000) continue;
-      if (pending.attempts >= 3) {
-        if (!this.spaceNameNotified.has(key)) {
-          this.spaceNameNotified.add(key);
-          notify({
-            title: "Shepherd",
-            body: `Could not make space ${group.name}; the ${LABELS.spaceName} labels remain for inspection.`,
-            level: "error",
-          });
-        }
-        continue;
-      }
-      pending.at = Date.now();
-      pending.attempts += 1;
-      this.spaceNamePending.set(key, pending);
-      run("space.new", { name: group.name, folder: group.folder, machine: group.machine ?? "" });
+        if (kind !== "create") return;
+        this.requestSpaceCreation(key, liveGroup);
+      });
     }
+  }
+
+  requestSpaceCreation(key, group) {
+    const pending = this.spaceNamePending.get(key) ?? { attempts: 0, at: 0 };
+    if (pending.at && Date.now() - pending.at < 10000) return;
+    if (pending.attempts >= 3) {
+      if (!this.spaceNameNotified.has(key)) {
+        this.spaceNameNotified.add(key);
+        notify({
+          title: "Shepherd",
+          body: `Could not make space ${group.name}; the ${LABELS.spaceName} labels remain for inspection.`,
+          level: "error",
+        });
+      }
+      return;
+    }
+    pending.at = Date.now();
+    pending.attempts += 1;
+    this.spaceNamePending.set(key, pending);
+    run("space.new", { name: group.name, folder: group.folder, machine: group.machine ?? "" });
   }
 
   closeDefaultTabs(allSpaces, allPanes) {
@@ -116,7 +178,7 @@ export class LabelReconciler {
   collectTabNameRequests(allTerminals, allPanes, allSpaces) {
     if (!allTerminals.some(t => TAB_NAME_LABELS.some(key => t.labels?.[key]))) return new Map();
     const paneByTerminal = new Map(allPanes.filter(pane => pane.terminal).map(pane => [pane.terminal, pane]));
-    const tabsByID = new Map(allSpaces.flatMap(space => space.tabs ?? []).map(tab => [tab.id, tab]));
+    const tabEntries = new Map(allSpaces.flatMap(space => (space.tabs ?? []).map(tab => [tab.id, { space, tab }])));
     const requestsByTab = new Map();
     for (const terminal of allTerminals) {
       if (terminal.state === "finished") continue;
@@ -125,11 +187,11 @@ export class LabelReconciler {
       if (!name) continue;
       // Only pane terminals rename their tab; background children are ignored.
       const pane = paneByTerminal.get(terminal.address);
-      const tab = pane && tabsByID.get(pane.tab);
-      if (!tab) continue;
-      const group = requestsByTab.get(tab.id) ?? { tab, requests: [] };
+      const entry = pane && tabEntries.get(pane.tab);
+      if (!entry) continue;
+      const group = requestsByTab.get(entry.tab.id) ?? { space: entry.space, tab: entry.tab, requests: [] };
       group.requests.push({ address: terminal.address, name, keys });
-      requestsByTab.set(tab.id, group);
+      requestsByTab.set(entry.tab.id, group);
     }
     return requestsByTab;
   }
@@ -138,28 +200,29 @@ export class LabelReconciler {
     const live = new Set();
     for (const [tabID, group] of requestsByTab) {
       live.add(tabID);
+      const names = [...new Set(group.requests.map(r => r.name))].sort();
+      const kind = names.length > 1 ? "conflict" : group.tab.name === names[0] ? "clear" : "rename";
       const signature = JSON.stringify([
         group.tab.name,
         group.requests.map(r => [r.address, r.name]).sort(([a], [b]) => a.localeCompare(b)),
       ]);
-      if (this.tabNameObserved.get(tabID) === signature) continue;
+      const delay = kind === "conflict" ? 0 : this.tabActionDelay(tabID, group, kind);
+      const unchanged = this.tabNameObserved.get(tabID) === signature;
+      if (unchanged && !this.tabNameTimers.has(tabID)) continue;
       this.tabNameObserved.set(tabID, signature);
-      cx.spawn(async cx => this.processTabNameGroup(cx, tabID, group));
+      this.scheduleTimer(cx, this.tabNameTimers, tabID, signature, kind, delay, (cx, deferred) => {
+        const current = deferred ? this.collectTabNameRequests(terminals(), panes(), spaces()).get(tabID) : group;
+        if (!current) return;
+        cx.spawn(async cx => this.processTabNameGroup(cx, tabID, current));
+      });
     }
     for (const tabID of this.tabNameObserved.keys()) {
       if (live.has(tabID)) continue;
       this.tabNameObserved.delete(tabID);
       this.tabNamePending.delete(tabID);
+      this.tabNameTimers.delete(tabID);
       this.tabNameNotified.delete(tabID);
     }
-  }
-
-  processTabNameRequests(cx, all, ps, sp) {
-    const requests = this.collectTabNameRequests(all, ps, sp);
-    if (!requests.size) return;
-    cx.spawn(async cx => {
-      for (const [tabID, group] of requests) await this.processTabNameGroup(cx, tabID, group);
-    });
   }
 
   async processTabNameGroup(cx, tabID, group) {
