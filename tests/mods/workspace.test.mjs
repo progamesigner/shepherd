@@ -1,4 +1,5 @@
 import test from "node:test";
+import manifest from "../../mods/shepherd-workspace/mod.json" with { type: "json" };
 import assert from "node:assert/strict";
 import { mockHost, View, elements, clicks, nodes } from "../support/host.mjs";
 
@@ -734,6 +735,23 @@ test("quota trigger shows remaining limits, warns at 80% context and drops expir
   assert.doesNotMatch(trigger(79, now), /79%|expired|⚠/);
   assert.match(trigger(80, now), /⚠ ctx 80%/);
   assert.match(trigger(7, now - 31 * 60000), /⚠ 31m/);
+});
+
+test("terminal right-click popup fits Close pane with copy and parent actions", () => {
+  currentProps = { tab: "pane", target: { pane: "p", terminal: "t" } };
+  currentPanes = [{ pane: "p", terminal: "t", cwd: "/repo" }];
+  for (const parent of [null, "parent"]) {
+    currentTerminals = [{ address: "t", parent }, { address: "parent" }];
+    const menu = new ShepherdWorkspace();
+    menu.init(currentProps, cx);
+    menu.render(cx);
+    const rows = nodes.get("menu").children;
+    assert.ok(rows.at(-1).children.at(-1).children.some(n => n.children.includes("Close pane")));
+    const dividers = rows.filter(row => row.children.length > 1).length;
+    const height = 2 * 5 + rows.length * 29 + dividers * 9;
+    const cap = manifest.overlay?.height ?? 260;
+    assert.ok(cap >= height, `terminal popup caps ${height}px of content at ${cap}px`);
+  }
 });
 
 test("sidebar menu keeps address and rename actions without the badge editor", () => {

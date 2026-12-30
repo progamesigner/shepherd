@@ -1,6 +1,10 @@
 {
   "place": "none",
   "title": "Shepherd Workspace",
+  "overlay": {
+    "width": 220,
+    "height": 460
+  },
   "palette": [
     {
       "title": "Open Overview",
