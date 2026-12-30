@@ -28,24 +28,11 @@ export const BUILTIN = [
   ["usage", "Show plan usage limits"],
 ].map(([name, desc]) => ({ kind: "builtin", name, desc }));
 
-// The models and effort levels Claude Code takes, and its permission modes in shift+tab order.
-export const MODELS = [
-  { id: "claude-opus-5-5", name: "Opus 5.5", hint: "Most capable" },
-  { id: "claude-fable-5-2", name: "Fable 5.2", hint: "Long, careful work" },
-  { id: "claude-sonnet-5-5", name: "Sonnet 5.5", hint: "Fast and capable" },
-  { id: "claude-haiku-5-5", name: "Haiku 5.5", hint: "Fastest" },
-];
-export const EFFORTS = [
-  { id: "low", name: "Low" },
-  { id: "medium", name: "Medium" },
-  { id: "high", name: "High" },
-  { id: "xhigh", name: "Extra high" },
-  { id: "max", name: "Max" },
-];
+// Names for permission modes reported by Claude Code.
 export const MODES = [
-  { id: "default", name: "Ask before edits", hint: "Asks before changing files or running commands" },
-  { id: "acceptEdits", name: "Accept edits", hint: "Edits go through; other actions still ask" },
-  { id: "plan", name: "Plan", hint: "Reads and plans, changes nothing" },
-  { id: "auto", name: "Auto", hint: "Runs what looks safe without asking" },
-  { id: "bypassPermissions", name: "Bypass permissions", hint: "Nothing asks first (needs a launch flag)" },
+  { id: "default", name: "Ask before edits" },
+  { id: "acceptEdits", name: "Accept edits" },
+  { id: "plan", name: "Plan" },
+  { id: "auto", name: "Auto" },
+  { id: "bypassPermissions", name: "Bypass permissions" },
 ];

@@ -82,6 +82,7 @@ async function setup(api) {
     return {
       model: info?.name ?? step.model.id, model_id: step.model.id, effort: variant,
       thinking: n(t.reasoning) > 0, tokens: used || null, size,
+      ctx_at: step.time?.completed ?? null,
       cache: given ? Math.floor(100 * n(t.cache?.read) / given) : null,
     };
   }

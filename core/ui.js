@@ -27,6 +27,12 @@ export function ago(ms, now) {
   return m < 1 ? "just now" : m < 60 ? `${m}m ago` : m < 48 * 60 ? `${Math.round(m / 60)}h ago` : `${Math.round(m / 1440)}d ago`;
 }
 
+export function readingTime(ms, now) {
+  if (!Number.isFinite(ms) || ms <= 0 || ms > now) return "–";
+  const minutes = Math.floor((now - ms) / 60000);
+  return minutes < 60 ? `${minutes}m` : minutes < 48 * 60 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;
+}
+
 export const terminalIcon = (t, size) =>
   div().size(size).flex_none().flex().items_center().justify_center()
     .rounded(3).border(1.5).border_color(t.input ?? t.border)

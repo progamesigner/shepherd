@@ -29,8 +29,8 @@ test("statusline modes format compact, full, silent, and Claude cache", () => {
     prompt_cache: { warm: true, hit_ratio: 0.87, expires_at: Math.floor(Date.now() / 1000) + 600 },
   };
   assert.equal(run("claude", ["--mode", "silent"], sample), "");
-  assert.match(run("claude", ["--mode", "compact"], sample), /^demo \| Claude Opus \| ctx 38%\n$/);
-  assert.match(run("claude", ["--mode", "full"], sample), /^demo \| Claude Opus \| ctx 38% \| effort high \| \$1\.25\n$/);
+  assert.match(run("claude", ["--mode", "compact"], sample), /^demo \| Claude Opus \| 38% · –\n$/);
+  assert.match(run("claude", ["--mode", "full"], sample), /^demo \| Claude Opus \| 38% · – \| effort high \| \$1\.25\n$/);
   assert.match(run("claude", ["--mode", "cache"], sample), /^Cache 87% · expires \d\d:\d\d\n$/);
   assert.equal(run("claude", ["--mode", "cache"], { prompt_cache: { warm: false } }), "Cache cold\n");
   assert.equal(run("claude", ["--mode", "cache"], {}), "Cache —\n");

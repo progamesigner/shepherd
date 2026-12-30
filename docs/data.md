@@ -33,6 +33,7 @@ Terminal labels travel with each terminal through `herdr-core`. `label(terminal,
   "thinking": false,
   "fast": false,
   "ctx": 40,
+  "ctx_at": 1800000000000,
   "tokens": 80000,
   "size": 200000,
   "model_id": "claude-opus-4",
@@ -40,11 +41,11 @@ Terminal labels travel with each terminal through `herdr-core`. `label(terminal,
 }
 ```
 
-The `fast` and `thinking` flags are true when the harness explicitly enables the mode or, without a switch, when the latest response shows it. False can also mean the harness omitted the signal. The hook session cache and terminal label contain no reasoning text. See [agent setup](integrations.md#activity-hooks-protocol-v2) for source limits.
+`ctx_at` is the context source record's epoch-millisecond timestamp, or null when unavailable. Older CLI versions omit it. The `fast` and `thinking` flags are true when the harness explicitly enables the mode or, without a switch, when the latest response shows it. False can also mean the harness omitted the signal. The hook session cache and terminal label contain no reasoning text. See [agent setup](integrations.md#activity-hooks-protocol-v2) for source limits.
 
 ## Account quota
 
-The CLI returns **used** percentages after provider normalization. The app feed `shepherd.quota.accounts` exposes **left** percentages (`100 - used`). [`core/providers.js`](../core/providers.js) normalizes reset timestamps to epoch milliseconds and handles provider-specific window shapes (Claude `five_hour`/`seven_day`/per-model, Codex `primary_window`/`secondary_window`, Copilot `quota_snapshots`, OpenCode Go `rolling`/`weekly`/`monthly`, Antigravity `windows` buckets).
+The CLI returns **used** percentages after provider normalization. The app displays used percentages; the existing app feed `shepherd.quota.accounts` still exposes **left** percentages (`100 - used`) for compatibility. [`core/providers.js`](../core/providers.js) normalizes reset timestamps to epoch milliseconds and handles provider-specific window shapes (Claude `five_hour`/`seven_day`/per-model, Codex `primary_window`/`secondary_window`, Copilot `quota_snapshots`, OpenCode Go `rolling`/`weekly`/`monthly`, Antigravity `windows` buckets).
 
 ## Activity schema (`shepherd.activity`)
 

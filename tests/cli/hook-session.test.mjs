@@ -58,6 +58,17 @@ test("Claude ignores sidechains and clears old usage on compaction or model swit
   assert.equal(session("claude", data).tokens, null);
 });
 
+test("context keeps the transcript reading time without refreshing it on unrelated hooks", t => {
+  const { append, session } = fixture(t);
+  const timestamp = "2026-12-30T01:00:00Z";
+  append({ type: "assistant", timestamp, message: { model: "demo", usage: { input_tokens: 80 } } });
+  const data = { context_window: { context_window_size: 200 } };
+  assert.equal(session("claude", data).ctx_at, Date.parse(timestamp));
+  assert.equal(session("claude", data).ctx_at, Date.parse(timestamp));
+  append({ type: "assistant", message: { model: "demo", usage: { input_tokens: 90 } } });
+  assert.equal(session("claude", data).ctx_at, null);
+});
+
 test("Copilot reads only the main agent and refuses paths outside the session directory", t => {
   const { file, dir, session } = fixture(t);
   const folder = path.join(dir, ".copilot/session-state/abc");

@@ -99,7 +99,7 @@ export async function runStatusline(agent, args, env = process.env) {
   const branch = gitBranch(cwd);
 
   let out = `${project}${branch ? ` · ${branch}` : ""} | ${model}`;
-  if (ctx !== null) out += ` | ctx ${ctx}%`;
+  if (ctx !== null) out += ` | ${ctx}% · –`;
   if (mode === "full") {
     if (effort) out += ` | effort ${effort}`;
     if (cost !== null) out += ` | $${cost}`;

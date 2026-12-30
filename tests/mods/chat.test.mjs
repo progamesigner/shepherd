@@ -70,6 +70,32 @@ test("shepherd-chat caps history at 600 items and expires evicted tool results",
   assert.equal(s.results.has("id-699"), true);
 });
 
+test("chat does not provide model, effort or permission mode controls", () => {
+  const chat = new Chat();
+  assert.equal(chat.setModel, undefined);
+  assert.equal(chat.setMode, undefined);
+  assert.equal(chat.pickerPanel, undefined);
+});
+
+test("Claude chat shows reported model, effort and mode without clickable controls", () => {
+  currentLayout = { id: "conversation", active: "chat-page" };
+  const address = "t1";
+  live.push({ address, labels: { "shepherd.session": JSON.stringify({ model: "Demo", effort: "high" }) } });
+  try {
+    const chat = new Chat();
+    chat.init({}, cx);
+    chat.where = () => ({ address, pane: { terminal: address, program: { key: "claude" } } });
+    const s = chat.use(address);
+    s.kind = "claude";
+    s.mode = "plan";
+    nodes.clear();
+    clicks.clear();
+    chat.render(cx);
+    assert.deepEqual([0, 1, 2].map(i => nodes.get(`info-${i}`).children[0]), ["Plan", "Demo", "high"]);
+    assert.ok([0, 1, 2].every(i => !clicks.has(`info-${i}`)));
+  } finally { live.length = 0; currentLayout = null; }
+});
+
 test("shepherd-chat matches agy nameless tool results in O(1) LIFO order", () => {
   const chat = new Chat();
   const s = { items: [], results: new Map(), open: new Set() };
@@ -206,17 +232,30 @@ test("readLocalJsonl matches jq reader output across incremental appends, partia
 test("parseJsonlChunk parses codex, copilot, and agy transcripts", () => {
   const codex = parseJsonlChunk("codex", [
     JSON.stringify({ type: "event_msg", timestamp: "t1", payload: { type: "item_completed", item: { type: "UserMessage", id: "1", content: [{ type: "text", text: "hi" }] } } }),
-    JSON.stringify({ type: "event_msg", timestamp: "t2", payload: { type: "token_count", info: { model_context_window: 1000, last_token_usage: { input_tokens: 200, cached_input_tokens: 100 } } } }),
+    JSON.stringify({ type: "event_msg", timestamp: "2026-12-30T01:00:00Z", payload: { type: "token_count", info: { model_context_window: 212000, last_token_usage: { input_tokens: 200, total_tokens: 112000 }, total_token_usage: { input_tokens: 200, cached_input_tokens: 100 } } } }),
   ].join("\n"));
   assert.equal(codex.length, 2);
   assert.equal(codex[0].k, "user");
-  assert.deepEqual(codex[1], { k: "usage", ctx: 20, cache: 50 });
+  assert.deepEqual(codex[1], { k: "usage", ctx: 50, cache: 50, ts: "2026-12-30T01:00:00Z" });
 
   const copilot = parseJsonlChunk("copilot", JSON.stringify({ type: "user.message", id: "c1", timestamp: "t1", data: { content: "hello" } }));
   assert.equal(copilot[0].text, "hello");
 
   const agy = parseJsonlChunk("agy", JSON.stringify({ type: "USER_INPUT", step_index: 3, created_at: "t1", content: "<USER_REQUEST>\nfast chat\n</USER_REQUEST>" }));
   assert.equal(agy[0].text, "fast chat");
+});
+
+test("Codex local and remote transcript readers agree on usage and timestamp", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "shepherd-codex-reader-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "rollout.jsonl");
+  await fs.writeFile(file, JSON.stringify({ type: "event_msg", timestamp: "2026-12-30T01:00:00Z", payload: {
+    type: "token_count", info: { model_context_window: 212000, last_token_usage: { total_tokens: 112000 },
+      total_token_usage: { input_tokens: 200, cached_input_tokens: 100 } },
+  } }) + "\n");
+  const js = await readLocalJsonl(fs, file, 0, 4000000, "codex");
+  const jq = JSON.parse(execFileSync("sh", ["-c", READER, "sh", file, "0", "4000000", PROGRAMS.codex], { encoding: "utf8" }));
+  assert.deepEqual(js, jq);
 });
 
 test("failed sends keep text and files without overwriting a newer draft", async () => {

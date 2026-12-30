@@ -1,6 +1,6 @@
 // Agent context meter, hover card, and PR pill shared by pane headers and the tab bar.
 
-import { inTime } from "./ui.js";
+import { inTime, readingTime } from "./ui.js";
 import { SHARED, reviewFor, accounts, accountFor, session as readSession, activity as readActivity, safeURL } from "./protocol.js";
 import { summarizeActivity } from "./activity.js";
 import { cap, modelName } from "./providers.js";
@@ -33,8 +33,6 @@ export function meter(t, used, w) {
 export function contextCard(t, name, id, session, acct, now, act = null) {
   const used = typeof session?.ctx === "number" ? session.ctx : null;
   const size = session?.size, held = session?.tokens;
-  const span = held && used > 0 ? Math.round((held * 100) / used) : null;
-  const compact = span && size && span < size * 0.95 ? span : null;
   const actSummary = act && act.phase !== "idle" ? summarizeActivity(act) : null;
   const touchedCount = Array.isArray(act?.touched) ? act.touched.length : 0;
   const row = (k, v, note) => h_flex().gap(10).text_size(11.5)
@@ -49,12 +47,12 @@ export function contextCard(t, name, id, session, acct, now, act = null) {
       .child(div().text_size(17).font_semibold().child(held ? tokens(held) : `${used}%`))
       .when(Boolean(held && size), el => el.child(div().text_size(11.5).text_color(t.dim).child(`of ${tokens(size)}`)))
       .child(div().flex_1())
-      .when(Boolean(held), el => el.child(div().text_size(12).text_color(used >= WARN_AT ? t.ansi1 : t.foreground).child(`${used}%`))))
+      .when(Boolean(held), el => el.child(div().text_size(12).text_color(used >= WARN_AT ? t.ansi1 : t.foreground).child(`${used}%`)))
+      .child(div().text_size(11).text_color(t.dim).child(readingTime(session?.ctx_at, now))))
       .child(meter(t, used, 276)))
-    .when(Boolean(compact), el => el.child(row("Compacts", `at about ${tokens(compact)}`, `${tokens(Math.max(0, compact - held))} to go`)))
-    .when(Boolean(held && size && !compact), el => el.child(row("Free", tokens(Math.max(0, size - held)), `${Math.max(0, Math.round(100 - (held * 100) / size))}%`)))
     .when(Boolean(session?.model || session?.model_id), el => el.child(row("Model", modelName(session), size ? `${tokens(size)} context` : null)))
-    .when(Boolean(session?.effort), el => el.child(row("Thinking", `${cap(session.effort)}${session.fast ? " · ⚡ Fast" : ""}`)))
+    .when(Boolean(session?.effort), el => el.child(row("Thinking", cap(session.effort))))
+    .when(session?.fast === true, el => el.child(row("Speed", "⚡ Fast")))
     .when(typeof session?.cache === "number", el => el.child(row("Cache hit", `${session.cache}%`)))
     .when(Boolean(actSummary), el => el.child(row("Activity", actSummary)))
     .when(act?.streak > 0, el => el.child(row("Failures", `${act.streak} in a row`)))
@@ -63,16 +61,18 @@ export function contextCard(t, name, id, session, acct, now, act = null) {
       .child(h_flex().text_size(11.5).font_semibold().child("Limits").child(div().flex_1())
         .child(div().font_normal().text_color(t.dim).child(acct.name ?? "")))
       .children(windows.map(w => {
-        const time = w.resets && w.span ? Math.max(0, Math.min(1, (w.resets - now) / w.span)) : null;
-        const out = w.out && w.out > now ? w.out : null, low = w.left < 100 - QUOTA_AT;
+        const time = w.resets && w.span ? Math.max(0, Math.min(1, 1 - (w.resets - now) / w.span)) : null;
+        const low = w.left < 100 - QUOTA_AT;
+        const usedQuota = Math.max(0, Math.min(100, 100 - w.left));
         return v_flex().gap(4)
           .child(h_flex().gap(8).text_size(11.5)
             .child(div().w(64).flex_none().text_color(t.dim).child(w.label))
-            .child(div().flex_none().font_semibold().text_color(w.left < 20 ? t.ansi1 : t.foreground).child(`${low ? "⚠ " : ""}${w.left}% left`))
-            .child(div().flex_1().min_w(0).truncate().text_right().text_color(out ? t.ansi1 : t.dim)
-              .child(out ? `at this pace, out in ${inTime(out, now)}` : w.resets ? `resets in ${inTime(w.resets, now)}` : "")))
+            .child(div().flex_none().font_semibold().text_color(w.left < 20 ? t.ansi1 : t.foreground).child(`${low ? "⚠ " : ""}${usedQuota}%`))
+            .child(div().flex_none().text_color(t.dim).child(readingTime(acct?.at, now)))
+            .child(div().flex_1().min_w(0).truncate().text_right().text_color(t.dim)
+              .child(w.resets ? `↻ ${inTime(w.resets, now)}` : "")))
           .child(div().relative().h(4).rounded(2).bg(t.border)
-            .child(div().h_full().w(`${w.left}%`).rounded(2).bg(w.left < 20 ? t.ansi1 : t.muted))
+            .child(div().h_full().w(`${usedQuota}%`).rounded(2).bg(w.left < 20 ? t.ansi1 : t.muted))
             .when(time !== null, el => el.child(div().absolute().top(-2).h(8).w(2).rounded(1).bg(t.foreground).opacity(0.6).left(`${time * 100}%`))));
       })));
 }

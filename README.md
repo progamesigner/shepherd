@@ -1,6 +1,6 @@
 # Shepherd
 
-Shepherd is a layout and a set of mods for Herdr App, for people who run several coding agents at once. Its sidebar shows which agents are blocked or finished and how much account quota is left on each machine. Beside the terminals it puts a chat view of the agent's conversation, the project's files and changes, and live previews.
+Shepherd is a layout and a set of mods for Herdr App, for people who run several coding agents at once. Its sidebar shows which agents are blocked or finished and how much account quota is used on each machine. Beside the terminals it puts a chat view of the agent's conversation, the project's files and changes, and live previews.
 
 Agents report their model, context and activity through terminal labels in `herdr-core`, so an agent on a remote machine shows up the same way as a local one.
 

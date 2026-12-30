@@ -37,13 +37,17 @@ For [pull requests and CI](integrations.md#pull-requests-and-ci), Shepherd check
 Double-click the pane name to rename it or its terminal ID to copy the address. Hover over the context bar for token counts, model, effort, fast mode, cache hits and quota details when available.
 
 - **Context** measures how much of the model's window you have used. The warning starts at 80%.
-- **Quota** measures how much you have left. A window below 30% appears beside the context bar. Click the sidebar quota for [all accounts](integrations.md#quota-probes-shepherd-usage).
+- **Quota** measures how much you have used. A window at or above 70% appears beside the context bar. Click the sidebar quota for [all accounts](integrations.md#quota-probes-shepherd-usage).
+
+Both percentages show the age of the reading, such as `2m` or `1h`, without a text suffix. `–` means the reading time is unavailable. Quota windows also show the time until reset where available. Context time comes from the source record, not from when Shepherd last checked it; older agents may not supply it.
 
 ## Switch between terminal and chat
 
 Click the agent icon beside the tab name or press <kbd>Ctrl</kbd> + <kbd>`</kbd> with the [default shortcut](../keys.json). The choice stays with this tab on this computer. Other clients still see the same terminal panes. The toolbar shows the Chat pane’s branch and working folder when space allows. Check the terminal address beside the message box before sending.
 
 Press **Enter** to send or **Shift+Enter** for a new line. **Stop** stays available while you write the next message. If you scroll up, **New activity** takes you back to the latest update. When an agent needs an answer, choose an option in Chat or switch to the terminal if no choices appear.
+
+Chat shows the reported model, effort and permission mode when available. Change them in the agent's own interface, not in Chat.
 
 Paste a screenshot with **Ctrl+V** (**Cmd+V** on macOS), drop files into Chat or choose **+** to open the system file picker. Use **Paste** to request an image or files explicitly if the clipboard also contains text. On Linux, clipboard attachments use `wl-paste` from `wl-clipboard` on Wayland or `xclip` on X11.
 

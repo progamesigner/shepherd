@@ -157,7 +157,12 @@ function parseCodex(obj, items) {
     items.push({ k: "settings", model: p.thread_settings.model, effort: p.thread_settings.reasoning_effort, mode: p.thread_settings.approval_policy });
   } else if (p.type === "token_count" && p.info != null) {
     const last = p.info.last_token_usage ?? {};
-    items.push({ k: "usage", ctx: pct(last.input_tokens, p.info.model_context_window), cache: pct(last.cached_input_tokens, last.input_tokens) });
+    const total = p.info.total_token_usage ?? {}, size = p.info.model_context_window;
+    const ctx = Number.isSafeInteger(last.total_tokens) && last.total_tokens >= 0 && size > 12000
+      ? 100 - Math.round(100 * Math.max(0, size - Math.max(last.total_tokens, 12000)) / (size - 12000)) : null;
+    const cache = Number.isSafeInteger(total.cached_input_tokens) && total.cached_input_tokens >= 0 &&
+      total.input_tokens > 0 && total.cached_input_tokens <= total.input_tokens ? pct(total.cached_input_tokens, total.input_tokens) : null;
+    items.push({ k: "usage", ctx, cache, ts: ts ?? null });
   } else if (p.type === "task_complete" && p.error != null) {
     const errText = typeof p.error === "object" ? (p.error.message ?? JSON.stringify(p.error)) : String(p.error);
     items.push({ k: "note", id: `${ts}-err`, text: clip(errText, 600) });
@@ -193,7 +198,7 @@ function parseCopilot(obj, items) {
   } else if (t === "session.usage_record" && d.usage) {
     const u = d.usage;
     items.push(
-      { k: "usage", ctx: pct(u.inputTokens, u.maxPromptTokens), cache: pct(u.cacheReadTokens, u.inputTokens) },
+      { k: "usage", ctx: pct(u.inputTokens, u.maxPromptTokens), cache: pct(u.cacheReadTokens, u.inputTokens), ts: ts ?? null },
       { k: "settings", model: u.modelDisplayName ?? u.model },
     );
   } else if (t === "session.mode_changed") {

@@ -10,7 +10,7 @@
 //   {k:"note", id, text}                something went wrong on the agent's side
 //   {k:"mode", mode}                    Claude Code's permission mode from then on
 //   {k:"settings", model, effort, mode} what the agent says it runs with
-//   {k:"usage", ctx, cache}             context used and prompt cache hits, in percent
+//   {k:"usage", ctx, cache, ts}         context used and prompt cache hits, in percent
 
 // Kinds of agent, from what the terminal reports (OSC 7501 `app`) or runs.
 export function kindOf(app) {
@@ -117,7 +117,13 @@ const CODEX = wrap(String.raw`
     elif .type == "event_msg" and $p.type == "thread_settings_applied" then
       {k: "settings", model: $p.thread_settings.model, effort: $p.thread_settings.reasoning_effort, mode: $p.thread_settings.approval_policy}
     elif .type == "event_msg" and $p.type == "token_count" and $p.info != null then
-      $p.info as $i | {k: "usage", ctx: pct($i.last_token_usage.input_tokens; $i.model_context_window), cache: pct($i.last_token_usage.cached_input_tokens; $i.last_token_usage.input_tokens)}
+      $p.info as $i | $i.last_token_usage.total_tokens as $n | $i.model_context_window as $size
+      | $i.total_token_usage as $total
+      | {k: "usage", ts: ($ts // null),
+        ctx: (if ($n | type) == "number" and $n >= 0 and ($size // 0) > 12000
+          then 100 - ((([$size - ([$n, 12000] | max), 0] | max) * 100 / ($size - 12000)) | round) else null end),
+        cache: (if ($total.cached_input_tokens | type) == "number" and $total.cached_input_tokens >= 0 and ($total.input_tokens // 0) > 0 and $total.cached_input_tokens <= $total.input_tokens
+          then pct($total.cached_input_tokens; $total.input_tokens) else null end)}
     elif .type == "event_msg" and $p.type == "task_complete" and ($p.error // null) != null then
       {k: "note", id: "\($ts)-err", text: ($p.error | if type == "object" then (.message // tojson) else tostring end | clip(600))}
     else empty end`);
@@ -136,7 +142,7 @@ const COPILOT = wrap(String.raw`
       {k: "result", id: "\($d.toolCallId)-r", of: $d.toolCallId, err: ($d.success == false),
         text: (($d.result.content // $d.result.detailedContent // $d.error.message // $d.error // "") | text | clip(4000)), images: []}
     elif $t == "session.usage_record" then
-      $d.usage as $u | {k: "usage", ctx: pct($u.inputTokens; $u.maxPromptTokens), cache: pct($u.cacheReadTokens; $u.inputTokens)},
+      $d.usage as $u | {k: "usage", ctx: pct($u.inputTokens; $u.maxPromptTokens), cache: pct($u.cacheReadTokens; $u.inputTokens), ts: ($ts // null)},
       {k: "settings", model: ($u.modelDisplayName // $u.model)}
     elif $t == "session.mode_changed" then {k: "settings", mode: ($d.newMode // $d.mode // $d.agentMode)}
     elif $t == "session.error" or $t == "session.warning" then {k: "note", id: (.id // $ts), text: (($d.message // $d | tostring) | clip(600))}
@@ -338,7 +344,3 @@ else
 fi
 exit 0
 `;
-
-// Claude Code's footer names its permission mode while it is not the default.
-export const modeOnScreen = (screen) => /accept edits on/i.test(screen) ? "acceptEdits" : /plan mode on/i.test(screen) ? "plan"
-  : /auto mode on/i.test(screen) ? "auto" : /bypass permissions on/i.test(screen) ? "bypassPermissions" : "default";

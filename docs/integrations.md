@@ -33,7 +33,7 @@ Use the [hooks](#activity-hooks-protocol-v2) below for the sidebar and pane head
 `shepherd statusline <agent> --mode auto` reads JSON from stdin and draws a footer. It only renders the footer.
 
 - Inside `herdr-core`: `auto` draws prompt cache status for Claude (`cache` mode) and stays silent for Antigravity and Copilot.
-- Outside `herdr-core`: `auto` selects `compact` (`project · branch | model | ctx N%`).
+- Outside `herdr-core`: `auto` selects `compact` (`project · branch | model | N% · –`). The footer input does not provide a reading time, so `–` is shown.
 - Explicit modes: `silent`, `compact`, `full` (adds effort and cost), and `cache` (Claude only, skips Git).
 
 ### Chat servers
@@ -86,6 +86,8 @@ The hooks publish session details alongside activity. Codex `notify` alone only 
 Except for Codex, cache percentages describe the latest recorded request. A harness footer may show a session average instead.
 
 Hooks use explicit Fast and Thinking switches when available. Otherwise Shepherd checks the latest response for Claude speed, Codex service tier and evidence of reasoning. OpenCode uses its reasoning token count. A missing signal leaves the indicator off. Some Codex versions omit the service tier from rollouts, so the pane can miss Fast even when the native footer shows it.
+
+Context reading times come from transcript timestamps, or the OpenCode assistant message's completion time. When the source does not include a time, Shepherd displays `–`; it does not treat the next hook as a fresh reading.
 
 ### Pull requests and CI
 

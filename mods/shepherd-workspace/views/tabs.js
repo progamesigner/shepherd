@@ -1,6 +1,6 @@
 // Active-space toolbar, compact tab picker, right-panel toggles, chat toggle, and screen actions.
 
-import { findNode } from "../../../core/ui.js";
+import { findNode, readingTime } from "../../../core/ui.js";
 import { LABELS, SHARED } from "../../../core/protocol.js";
 import { isChatAgent } from "../../../core/providers.js";
 import { liveTabLabel } from "../../../core/naming.js";
@@ -47,12 +47,13 @@ function gitChip(t, pane, space) {
 }
 
 function quota(t, { ctx: used, session, activity: act, acct, tight, name, id }) {
+  const now = Date.now();
   return HoverCard.new("tab-quota").anchor("top_right").open_delay(250)
     .trigger(h_flex().id("tab-quota-t").flex_none().h(18).px(6).gap(6).items_center().rounded(5)
       .border_1().border_color(t.border).text_size(11).text_color(used >= WARN_AT ? t.ansi1 : t.muted)
-      .when(used !== null, el => el.child(meter(t, used, 28)).child((used >= WARN_AT ? "⚠ " : "") + used + "%"))
-      .children(tight.map(w => div().text_color(w.left < 20 ? t.ansi1 : t.foreground).child(w.label + " ⚠ " + w.left + "% left"))))
-    .content(contextCard(t, name, id, session, acct, Date.now(), act));
+      .when(used !== null, el => el.child(meter(t, used, 28)).child(`${used >= WARN_AT ? "⚠ " : ""}${used}% · ${readingTime(session?.ctx_at, now)}`))
+      .children(tight.map(w => div().text_color(w.left < 20 ? t.ansi1 : t.foreground).child(`${w.label} ⚠ ${100 - w.left}% · ${readingTime(acct?.at, now)}`))))
+    .content(contextCard(t, name, id, session, acct, now, act));
 }
 
 function activityChip(t, act) {

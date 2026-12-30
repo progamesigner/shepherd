@@ -94,13 +94,83 @@ test("Fast comes from the hook while PR and CI follow the pane checkout", async 
   const start = labels.length;
   contextCard(theme(), "demo", "t1", view.session, null, Date.now());
   prPill(theme(), "test-pr", view.pr);
-  assert.ok(labels.slice(start).includes("High · ⚡ Fast"));
+  assert.ok(labels.slice(start).includes("High"));
+  assert.ok(labels.slice(start).includes("⚡ Fast"));
   assert.ok(labels.slice(start).includes("#42"));
   assert.equal(badgeFor(term, git).text, "#42 ✓");
   assert.match(badgeFor(term, git).title, /Approved/);
   assert.equal(header({ ...pane, branch: "other" }, term).pr, null);
   assert.equal(header({ ...pane, terminal: "remote/t1" }, term).pr, null);
   store.clear();
+});
+
+test("context and quota cards display used percentages and reading times", async () => {
+  const { contextCard } = await import("../../core/card.js");
+  const now = Date.parse("2026-12-30T02:00:00Z");
+  const start = labels.length;
+  contextCard(theme(), "demo", "t1", { ctx: 40, ctx_at: now - 120000 },
+    { name: "demo", at: now - 60000, windows: [{ label: "5h", left: 25, resets: now + 3600000, span: 18000000 }] }, now);
+  const shown = labels.slice(start).map(String).join(" ");
+  assert.match(shown, /40%/);
+  assert.match(shown, /75%/);
+  assert.doesNotMatch(shown, /25% left/);
+  assert.match(shown, /2m/);
+  assert.match(shown, /1m/);
+});
+
+test("context and quota details never display remaining values or forecasts", async () => {
+  const { contextCard } = await import("../../core/card.js");
+  const now = Date.parse("2026-12-30T02:00:00Z");
+  const start = labels.length;
+  const account = { name: "demo", at: now - 60000,
+    windows: [{ label: "5h", left: 25, resets: now + 3600000, span: 18000000, out: now + 1200000 }] };
+  contextCard(theme(), "demo", "t1", { ctx: 40, tokens: 80000, size: 200000, ctx_at: now - 120000 }, account, now);
+  contextCard(theme(), "demo", "t1", { ctx: 50, tokens: 80000, size: 200000, ctx_at: now - 120000 }, account, now);
+  const shown = labels.slice(start).map(String).join(" ");
+  assert.doesNotMatch(shown, /\bFree\b|60%|to go|at this pace|out in/);
+  assert.match(shown, /↻ 1h 0m/);
+});
+
+test("Fast is visible without an effort value in the pane and hover card", async () => {
+  const { contextCard } = await import("../../core/card.js");
+  currentProps = { view: "pane", pane: "p-fast" };
+  currentPanes = [{ pane: "p-fast", terminal: "t-fast", program: { agent: true } }];
+  currentTerminals = [{ address: "t-fast", labels: { "shepherd.session": JSON.stringify({ fast: true }) } }];
+  const view = new ShepherdWorkspace();
+  view.init(currentProps, cx);
+  const start = labels.length;
+  view.render(cx);
+  contextCard(theme(), "demo", "t-fast", { fast: true }, null, Date.now());
+  const shown = labels.slice(start).map(String).join(" ");
+  assert.match(shown, /⚡/);
+  assert.match(shown, /Fast/);
+});
+
+test("quota dialog does not display a textual exhaustion forecast", () => {
+  currentProps = { view: "quota", all: true };
+  const view = new ShepherdWorkspace();
+  view.init(currentProps, cx);
+  view.impl.icons = new Map();
+  const now = Date.now(), start = labels.length;
+  view.impl.usageWindow(theme(), [{ key: "a", provider: "claude", at: now, machines: [],
+    windows: [{ label: "5h", used: 95, resets: now + 14400000, span: 18000000 }] }], now);
+  assert.doesNotMatch(labels.slice(start).map(String).join(" "), /May run out early/);
+});
+
+test("quota sidebar and details display used values without changing the shared feed", () => {
+  currentProps = { view: "quota" };
+  const view = new ShepherdWorkspace();
+  view.init(currentProps, cx);
+  view.impl.icons = new Map();
+  const start = labels.length;
+  const now = Date.now();
+  const window = { id: "five", label: "5h", used: 75, resets: now + 3600000, span: 18000000 };
+  view.impl.compact(theme(), { key: "account", provider: "claude", at: now - 120000, windows: [window] });
+  view.impl.cell(theme(), "window", window, now);
+  const shown = labels.slice(start).map(String).join(" ");
+  assert.match(shown, /75%/);
+  assert.match(shown, /2m/);
+  assert.doesNotMatch(shown, /25%/);
 });
 
 test("ShepherdWorkspace dispatches brand, agents, quota, tabs, pane, and menu views", () => {

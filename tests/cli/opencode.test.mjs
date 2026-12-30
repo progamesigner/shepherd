@@ -20,7 +20,7 @@ test("OpenCode sends only the reasoning flag when reasoning usage changes", asyn
   let tick;
   t.mock.method(globalThis, "setInterval", fn => { tick = fn; });
   const plugin = (await import("../../integrations/opencode/plugins/shepherd-session/tui.js")).default;
-  const step = { type: "assistant", model: { providerID: "test", id: "demo" }, tokens: { input: 10, reasoning: 3 } };
+  const step = { type: "assistant", model: { providerID: "test", id: "demo" }, time: { completed: 1798592400000 }, tokens: { input: 10, reasoning: 3 } };
   let id = "demo";
   const stop = await plugin.setup({
     ui: { router: { current: () => ({ type: "session", sessionID: id }) } },
@@ -37,6 +37,7 @@ test("OpenCode sends only the reasoning flag when reasoning usage changes", asyn
   assert.equal(reports.length, 3);
   for (const r of reports) assert.deepEqual(r.args, ["hook", "opencode", "session.updated"]);
   assert.deepEqual(reports.slice(0, 2).map(r => r.session.thinking), [true, false]);
+  assert.equal(reports[0].session.ctx_at, 1798592400000);
   assert.equal(reports[0].events[0].type, "session.started");
   assert.deepEqual(reports[1].events, []);
   assert.equal(reports[2].session, null);

@@ -9,13 +9,17 @@ const fastTier = tier => tier === "fast" || tier === "priority";
 const MIB = 1024 * 1024;
 const count = n => Number.isSafeInteger(n) && n >= 0 ? n : null;
 const text = v => typeof v === "string" && v.length <= 256 && v ? v : null;
+const timestamp = v => {
+  const n = typeof v === "number" ? v : typeof v === "string" ? Date.parse(v) : NaN;
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
 const ratio = (read, input) => count(read) !== null && input > 0 && read <= input
   ? Math.floor(100 * read / input) : null;
 
 function select(s, model, effort) {
   if (text(model)) {
     if (s.model && model !== s.model) {
-      s.effort = s.tokens = s.size = s.cache = null;
+      s.effort = s.tokens = s.size = s.cache = s.ctx_at = null;
       s.fast = s.thinking = false;
     }
     s.model = model;
@@ -34,11 +38,12 @@ function record(s, source, row) {
     const { last_token_usage: last, total_token_usage: total, model_context_window: size } = p.info;
     s.thinking = count(last?.reasoning_output_tokens) > 0;
     s.tokens = count(last?.total_tokens);
+    s.ctx_at = timestamp(row.timestamp);
     s.size = count(size);
     s.cache = ratio(total?.cached_input_tokens, count(total?.input_tokens));
   } else if (source === "claude") {
     if (row.type === "system" && row.subtype === "compact_boundary") {
-      s.tokens = s.cache = null;
+      s.tokens = s.cache = s.ctx_at = null;
       s.fast = s.thinking = false;
       return;
     }
@@ -50,6 +55,7 @@ function record(s, source, row) {
       (Array.isArray(m.content) && m.content.some(b => b?.type === "thinking" || b?.type === "redacted_thinking"));
     const inputs = [u.input_tokens, u.cache_read_input_tokens ?? 0, u.cache_creation_input_tokens ?? 0];
     s.tokens = inputs.every(n => count(n) !== null) ? inputs.reduce((a, b) => a + b) : null;
+    s.ctx_at = timestamp(row.timestamp);
     s.cache = ratio(u.cache_read_input_tokens, s.tokens);
   } else if (source === "copilot") {
     if (row.agentId || row.parentAgentId) return;
@@ -60,6 +66,7 @@ function record(s, source, row) {
     select(s, u.model, u.reasoningEffort);
     s.thinking = count(u.reasoningTokens) > 0;
     s.tokens = count(u.inputTokens);
+    s.ctx_at = timestamp(row.timestamp);
     s.size = count(u.maxPromptTokens);
     s.cache = ratio(u.cacheReadTokens, s.tokens);
   } else if (source === "antigravity" && row.type === "PLANNER_RESPONSE") {
@@ -67,6 +74,7 @@ function record(s, source, row) {
     s.thinking = typeof row.thinking === "string" && row.thinking.length > 0;
     const input = count(row.input_tokens), read = count(row.cache_read_tokens);
     s.tokens = input !== null && read !== null ? input + read : null;
+    s.ctx_at = timestamp(row.created_at);
     s.cache = ratio(read, s.tokens);
   }
 }
@@ -126,7 +134,7 @@ export function hookLabels(source, event, data, env) {
     const session = {
       v: 1, model: text(step.model) ?? step.model_id, model_id: step.model_id, effort: text(step.effort),
       fast: step.fast === true, thinking: step.thinking === true,
-      tokens, size, ctx: contextPercent(source, tokens, size), cache: cache <= 100 ? cache : null,
+      tokens, size, ctx: contextPercent(source, tokens, size), ctx_at: timestamp(step.ctx_at), cache: cache <= 100 ? cache : null,
     };
     return [`${LABELS.session}=${JSON.stringify(session)}`];
   }
@@ -160,7 +168,7 @@ export function hookLabels(source, event, data, env) {
     effort: s.effort ?? suffix?.[2] ?? null,
     fast: typeof data.fast_mode === "boolean" ? data.fast_mode : fast,
     thinking: typeof data.thinking?.enabled === "boolean" ? data.thinking.enabled : s.thinking === true,
-    tokens: s.tokens ?? null, size, ctx: contextPercent(source, s.tokens, size), cache: s.cache ?? null,
+    tokens: s.tokens ?? null, size, ctx: contextPercent(source, s.tokens, size), ctx_at: s.ctx_at ?? null, cache: s.cache ?? null,
   };
   return [`${LABELS.session}=${JSON.stringify(session)}`];
 }

@@ -7,19 +7,19 @@
 //
 // Regular agents use transcripts and terminal actions. App Server sessions use the CLI socket.
 
-import { findNode } from "../../core/ui.js";
+import { findNode, readingTime } from "../../core/ui.js";
 import { LABELS, SHARED, session as readSession, activity as readActivity } from "../../core/protocol.js";
 import { summarizeActivity } from "../../core/activity.js";
 import { machineOf as rawMachineOf, localId, base, shortPath as formatShortPath } from "../../core/platform.js";
 import { hash, imageSize, openThing, pasteFiles, fence } from "./helpers.js";
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle, Popover } from "gpui-base";
+import { v_flex, h_flex, TextView, TextareaState, Textarea, ScrollHandle } from "gpui-base";
 import { pickFiles, agents, terminals, panes, spaces, layout, hc, exec, watchFolder, theme, shared, settings, window, home, appHome, nextCommand, notify, checking } from "herdr";
 import * as fs from "fs/promises";
 import { Buffer } from "buffer";
-import { READER, PROGRAMS, OPENCODE, LOCATE, CATALOG, SKILL_HOMES, FILES, modeOnScreen, kindOf, KIND_NAMES } from "./reader.js";
+import { READER, PROGRAMS, OPENCODE, LOCATE, CATALOG, SKILL_HOMES, FILES, kindOf, KIND_NAMES } from "./reader.js";
 import { readLocalJsonl } from "./parser.js";
-import { BUILTIN, MODELS, EFFORTS, MODES } from "./commands.js";
+import { BUILTIN, MODES } from "./commands.js";
 
 const FIRST_BYTES = 4000000;
 const KEEP = 600;
@@ -37,10 +37,6 @@ const IMAGE_EXT = /\.(png|jpe?g|gif|webp)$/i;
 
 const machineOf = address => rawMachineOf(address) || null;
 const dirOf = p => { const i = p.lastIndexOf("/"); return i > 0 ? p.slice(0, i) : "/"; };
-const delay = (cx, ms) => new Promise((r) => {
-  if (cx?.timer?.after) cx.timer.after(ms, () => r());
-  else setTimeout(r, ms);
-});
 const norm = s => String(s ?? "").replace(/<\/?pasted_content[^>]*>/g, "").replace(/\s+/g, " ").trim();
 const quote = p => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, "'\\''")}'`);
 
@@ -121,7 +117,7 @@ function diffLines(t, input, mono) {
 
 const newSession = (address) => ({
   address, server: null, path: null, items: [], results: new Map(), unresolved: [], offset: 0, located: 0, searched: false, error: null,
-  mode: null, failed: [], pending: [], open: new Set(), shown: SHOWN, draft: "", attach: [], catalog: null, files: null, chosen: null,
+  mode: null, failed: [], pending: [], open: new Set(), shown: SHOWN, draft: "", attach: [], catalog: null, files: null,
   follow: true, rev: 0, lastPoll: 0, lastDataAt: 0, fastUntil: 0, watching: null, repoll: false, forceLocate: false,
 });
 
@@ -147,7 +143,6 @@ export default class Chat extends View {
     this.s = null;
     this.images = new Map(); // Only in-flight thumbnails need a shared lookup.
     this.menu = null; // the / or @ completion: {type, items, sel, start}
-    this.picker = null; // "mode" | "model" | "effort"
     this.lastCanSend = false;
     this.scroll = ScrollHandle.new();
     this.input = TextareaState.new({ placeholder: "Message the agent…   @ for files", rows: 1 });
@@ -213,7 +208,6 @@ export default class Chat extends View {
     this.input.set_value(s.draft);
     this.lastCanSend = Boolean(s.draft.trim()) || Boolean(s.attach.length);
     this.menu = null;
-    this.picker = null;
     s.follow = true;
     this.scrollDown = true;
     return s;
@@ -746,65 +740,6 @@ export default class Chat extends View {
     cx.spawn(async () => { await this.act(address, ["cancel"]); });
   }
 
-  // ---- mode, model, effort ----
-
-  idleFor(address, what) {
-    const st = agents().find((a) => a.address === address)?.status;
-    if (st === "working" || st === "blocked") {
-      notify({ title: `Can't change the ${what} now`, body: st === "working" ? "Wait for the agent to finish its turn." : "Answer the agent's question first.", level: "warning" });
-      return false;
-    }
-    return true;
-  }
-
-  // Claude Code saves /model and /effort as the default for new sessions: its settings go back.
-  setModel(cx, kind, id) {
-    const s = this.s;
-    if (!s || !this.idleFor(s.address, kind)) return;
-    this.picker = null;
-    s.chosen = { ...(s.chosen ?? {}), [kind]: id, at: Date.now() };
-    const on = machineOf(s.address);
-    const keep = String.raw`f="$HOME/.claude/settings.json"; case "$1" in save) [ -f "$f" ] && cp "$f" "$f.shepherd-chat";; back) [ -f "$f.shepherd-chat" ] && mv "$f.shepherd-chat" "$f";; esac; exit 0`;
-    cx.spawn(async (cx) => {
-      await exec("sh", ["-c", keep, "sh", "save"], { on }).catch(() => {});
-      try {
-        const r = await hc(["send", s.address, `/${kind} ${id}`]);
-        if (r.code !== 0) throw Error(r.stderr || r.stdout);
-        await delay(cx, 1500);
-      } catch (e) {
-        notify({ title: `Could not set the ${kind}`, body: String(e?.message ?? e).slice(0, 160), level: "error" });
-        s.chosen = null;
-      } finally {
-        await exec("sh", ["-c", keep, "sh", "back"], { on }).catch(() => {});
-        cx.notify();
-      }
-    });
-    cx.notify();
-  }
-
-  // Claude Code cycles its permission modes with shift+tab: press until its footer shows the one picked.
-  setMode(cx, id) {
-    const s = this.s;
-    if (!s || !this.idleFor(s.address, "mode")) return;
-    this.picker = null;
-    s.chosen = { ...(s.chosen ?? {}), mode: id, at: Date.now() };
-    cx.spawn(async (cx) => {
-      let now = null;
-      for (let i = 0; i < 6; i++) {
-        const screen = (await hc(["read", s.address, "--lines", "0"]).catch(() => ({ stdout: "" }))).stdout;
-        now = modeOnScreen(screen.split("\n").filter((l) => l.trim()).slice(-4).join("\n"));
-        if (now === id) break;
-        await hc(["keys", s.address, "shift+tab"]).catch(() => {});
-        await delay(cx, 400);
-      }
-      if (now !== id) notify({ title: "That mode isn't available", body: "Claude Code offers it only when started with it.", level: "warning" });
-      s.mode = now;
-      s.chosen = { ...(s.chosen ?? {}), mode: null };
-      cx.notify();
-    });
-    cx.notify();
-  }
-
   // ---- drawing ----
 
   markdown(t, id, text, size = 14) {
@@ -933,38 +868,6 @@ export default class Chat extends View {
       .child(div().px(10).pt(3).pb(2).text_size(10.5).text_color(t.dim).child("↑↓ to move · Tab or Enter to pick · Esc to close"));
   }
 
-  // The mode, model and effort choices, above the message box.
-  pickerPanel(t, current, kind) {
-    const list = kind === "mode" ? MODES : kind === "model" ? MODELS : EFFORTS;
-    const title = kind === "mode" ? "Permission mode" : kind === "model" ? "Model" : "Effort";
-    return v_flex().id(`picker-${kind}`).mb(6).w(320).p(4).gap(1).rounded(10).bg(t.popover).border(1).border_color(t.border).shadow_md()
-      .child(div().px(10).pt(4).pb(2).text_size(10.5).font_medium().text_color(t.dim).child(title.toUpperCase()))
-      .children(list.map((o) => {
-        const on = o.id === current[kind];
-        return h_flex().id(`pk-${kind}-${o.id}`).min_h(30).px(10).py(4).gap(10).items_center().rounded(7)
-          .when(on, (el) => el.bg(t.selected)).cursor_pointer().hover((s) => s.bg(t.hover))
-          .on_click((_e, cx) => (kind === "mode" ? this.setMode(cx, o.id) : this.setModel(cx, kind, o.id)))
-          .child(v_flex().flex_1().min_w(0)
-            .child(div().text_size(12.5).text_color(t.foreground).child(o.name))
-            .when(Boolean(o.hint), (el) => el.child(div().truncate().text_size(11).text_color(t.dim).child(o.hint))))
-          .when(on, (el) => el.child(svg("mods/workspace-chrome/check.svg").size(13).flex_none().text_color(t.accent)));
-      }));
-  }
-
-  // A chip that opens its choices above it; a press outside, or Esc, closes them.
-  chip(t, kind, label, current) {
-    const open = this.picker === kind;
-    const trigger = h_flex().id(`chip-${kind}`).h(26).px(9).gap(5).flex_none().items_center().rounded(13).text_size(11.5)
-      .bg(open ? t.selected : t.background).border(1).border_color(open ? t.accent + "66" : t.border)
-      .text_color(open ? t.foreground : t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
-      .child(label)
-      .child(svg("mods/workspace-chrome/chevron-down.svg").size(10).text_color(t.dim));
-    return Popover.new(`pop-${kind}`).anchor("bottom_left").open(open)
-      .on_open_change((on, cx) => { this.picker = on ? kind : this.picker === kind ? null : this.picker; if (on) this.menu = null; cx.notify(); })
-      .trigger(trigger)
-      .content(open ? this.pickerPanel(t, current, kind) : div());
-  }
-
   // How full the context is, as the quota's bars draw it, and how much of the prompt the cache served.
   contextMeter(t, session) {
     if (typeof session.ctx !== "number") return h_flex().id("ctx").flex_none().gap(8).items_center().text_size(10.5).tooltip("Prompt cache hits")
@@ -973,11 +876,12 @@ export default class Chat extends View {
     const color = used >= 85 ? t.blocked : used >= 60 ? t.ansi3 ?? t.working : t.accent;
     const W = 56;
     return h_flex().id("ctx").flex_none().gap(8).items_center().text_size(10.5)
-      .tooltip(`Context ${used}% used${typeof session.cache === "number" ? ` · prompt cache hit ${session.cache}%` : ""}`)
+      .tooltip(`Context ${used}% · ${readingTime(session.ctx_at, Date.now())}${typeof session.cache === "number" ? ` · prompt cache hit ${session.cache}%` : ""}`)
       .child(div().text_color(t.dim).child("Context"))
       .child(div().w(W).h(4).rounded(2).bg(t.border).overflow_hidden()
         .child(div().h_full().w(Math.round((W * used) / 100)).rounded(2).bg(color)))
       .child(div().text_color(color).font_medium().child(`${used}%`))
+      .child(div().text_color(t.dim).child(readingTime(session.ctx_at, Date.now())))
       .when(typeof session.cache === "number", (el) => el
         .child(div().w(1).h(10).bg(t.border))
         .child(div().text_color(t.dim).child("Cache"))
@@ -1071,12 +975,7 @@ export default class Chat extends View {
     const kind = s?.kind ?? kindOf(agent?.app ?? pane?.app ?? pane?.program?.key);
     const claude = !s?.server && kind === "claude";
     // Others' model, effort and context come from their own transcript.
-    const session = claude ? readSession(terminal) : { model: s?.settings?.model, effort: s?.settings?.effort, ctx: s?.usage?.ctx, cache: s?.usage?.cache };
-    const current = {
-      mode: s?.chosen?.mode ?? s?.mode ?? "default",
-      model: s?.chosen?.model ?? MODELS.find((m) => m.name === session?.model)?.id ?? null,
-      effort: s?.chosen?.effort ?? session?.effort ?? null,
-    };
+    const session = readSession(terminal) ?? { model: s?.settings?.model, effort: s?.settings?.effort, ctx: s?.usage?.ctx, ctx_at: Date.parse(s?.usage?.ts), cache: s?.usage?.cache };
     const name = s?.server ? s.agent?.name ?? "Agent" : agent?.program?.name || pane?.program?.name || KIND_NAMES[kind] || "Agent";
     const target = s?.agent ? `${name} · ${s.agent.protocol} · ${address}` : address;
 
@@ -1146,9 +1045,7 @@ export default class Chat extends View {
     const disabled = isBlocked || s?.preparing || Boolean(s?.server && (!s.actions?.includes("send") || s.sending || s.error));
     const canSend = Boolean(value.trim()) || Boolean(s?.attach?.length);
     this.lastCanSend = canSend;
-    const modeName = MODES.find((m) => m.id === current.mode)?.name ?? "Ask before edits";
-    const modelName = MODELS.find((m) => m.id === current.model)?.name ?? session?.model ?? "Model";
-    const effortName = EFFORTS.find((e) => e.id === current.effort)?.name ?? "Effort";
+    const modeName = MODES.find((m) => m.id === s?.mode)?.name ?? s?.mode;
     const composer = v_flex().id("composer").w_full().rounded(16).border(1).border_color(blocked ? t.blocked + "66" : t.input ?? t.border).bg(t.surface ?? t.background)
       .when(Boolean(s?.attach.some(a => a.image)), el => el.child(div().px(14).pt(10).text_size(11).text_color(t.dim)
         .child(s.agent?.images ? "Images will be sent directly" : "Images will be shared as file paths")))
@@ -1174,10 +1071,9 @@ export default class Chat extends View {
         .child(div().id("paste-attachment").h(26).px(7).flex().items_center().rounded(7).text_size(11.5)
           .text_color(t.muted).cursor_pointer().hover(st => st.bg(t.hover)).tooltip("Paste an image or files from the clipboard")
           .on_click((_e, cx) => this.addFiles("paste", cx)).child("Paste"))
-        .when(claude, (el) => el
-          .child(this.chip(t, "mode", modeName, current))
-          .child(this.chip(t, "model", modelName, current))
-          .child(this.chip(t, "effort", effortName, current)))
+        .when(claude, (el) => el.children([modeName, session?.model, session?.effort].filter(Boolean).map((v, i) =>
+          div().id(`info-${i}`).h(26).px(9).flex().flex_none().items_center().rounded(13).border(1).border_color(t.border)
+            .text_size(11.5).text_color(t.muted).child(String(v)))))
         .when(!claude, (el) => el.children([s?.settings?.mode, s?.settings?.model, s?.settings?.effort].filter(Boolean).map((v, i) =>
           div().id(`info-${i}`).h(26).px(9).flex().flex_none().items_center().rounded(13).border(1).border_color(t.border)
             .text_size(11.5).text_color(t.muted).child(String(v)))))

@@ -1,6 +1,6 @@
 // Pane header view: program icon, pane name, terminal ID, session metadata, context hover card, and pane controls.
 
-import { icon } from "../../../core/ui.js";
+import { icon, readingTime } from "../../../core/ui.js";
 import { WARN_AT, header, meter, contextCard, folder, cap, prPill } from "../../../core/card.js";
 import { summarizeActivity } from "../../../core/activity.js";
 import { paneHeaderName } from "../../../core/naming.js";
@@ -67,7 +67,8 @@ export default class Pane extends View {
     const now = Date.now();
     const facts = [
       session?.model,
-      session?.effort && `${session.fast ? "⚡ " : ""}${cap(session.effort)}`,
+      session?.effort && cap(session.effort),
+      session?.fast && "⚡ Fast",
       typeof session?.cache === "number" && `cache ${session.cache}%`,
     ].filter(Boolean);
     return h_flex()
@@ -98,8 +99,8 @@ export default class Pane extends View {
       .when(used !== null || tight.length > 0, el => el.child(HoverCard.new(`ph-ctx-${pane}`).anchor("top_right").open_delay(250)
         .trigger(h_flex().id(`ph-ctx-t-${pane}`).flex_none().h(18).px(6).gap(6).items_center().rounded(5).border_1().border_color(t.border)
           .text_size(11).text_color(used >= WARN_AT ? t.ansi1 : t.muted)
-          .when(used !== null, el => el.child(meter(t, used, 28)).child(`${used >= WARN_AT ? "⚠ " : ""}${used}%`))
-          .children(tight.map(w => div().text_color(w.left < 20 ? t.ansi1 : t.foreground).child(`${w.label} ⚠ ${w.left}% left`))))
+          .when(used !== null, el => el.child(meter(t, used, 28)).child(`${used >= WARN_AT ? "⚠ " : ""}${used}% · ${readingTime(session?.ctx_at, now)}`))
+          .children(tight.map(w => div().text_color(w.left < 20 ? t.ansi1 : t.foreground).child(`${w.label} ⚠ ${100 - w.left}% · ${readingTime(acct?.at, now)}`))))
         .content(contextCard(t, name, id ?? "", session, acct, now, act))))
       .when(Boolean(actText), el => el.child(div().flex_none().truncate().max_w(220).text_size(11.5)
         .text_color(act.phase === "blocked" ? t.blocked : act.phase === "error" ? t.ansi1 : t.muted)
