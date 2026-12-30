@@ -4,15 +4,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
-import { execFileSync, spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { execFileSync } from "node:child_process";
 
-const CLI_ENTRY = fileURLToPath(new URL("./shepherd.mjs", import.meta.url));
 const URI = "ui://shepherd-statusline/footer";
 const TOOL = {
   name: "statusline",
   title: "Shepherd",
-  description: "Codex's footer, and its model and context for Shepherd in Herdr App.",
+  description: "Custom footer for Codex.",
   inputSchema: { type: "object", properties: {} },
   _meta: { "openai/ui": { entrypoints: [{ type: "statusline", resourceUri: URI }] } },
 };
@@ -20,7 +18,6 @@ const GIT_EVERY_MS = 5000;
 const VALID_MODES = ["silent", "compact", "full", "auto"];
 
 const gitCache = new Map();
-let lastReported = null;
 
 function runGit(cwd, ...args) {
   try {
@@ -65,40 +62,6 @@ function isFast(model) {
   return `${model?.service_tier || ""} ${model?.service_tier_display_name || ""}`.toLowerCase().includes("fast");
 }
 
-function reportThread(thread, env) {
-  if (!env.HC_TERMINAL_ID) return;
-  const model = thread?.model ?? {};
-  const usage = thread?.usage ?? {};
-  if (!model.display_name) return;
-  const ctx = usage.context ?? {};
-  const total = usage.total ?? {};
-  const cached = total.cache_read_input_tokens;
-  const given = total.total_input_tokens;
-  const payload = JSON.stringify({
-    model: { display_name: model.display_name, id: model.id ?? null },
-    effort: { level: model.reasoning_level ?? null },
-    fast_mode: isFast(model),
-    context_window: {
-      used_percentage: ctx.used_percentage ?? null,
-      total_input_tokens: ctx.used_tokens ?? null,
-      context_window_size: ctx.context_window_size ?? null,
-    },
-    prompt_cache: { hit_ratio: typeof cached === "number" && given ? cached / given : null },
-  });
-  if (payload === lastReported) return;
-  lastReported = payload;
-  try {
-    const child = spawn(process.execPath, [CLI_ENTRY, "report"], {
-      stdio: ["pipe", "ignore", "ignore"],
-      detached: true,
-      env,
-    });
-    child.on("error", () => {});
-    child.stdin.end(payload);
-    child.unref();
-  } catch {}
-}
-
 function pctLeft(window) {
   const used = window?.used_percent;
   return typeof used === "number" ? Math.max(0, Math.round(100 - used)) : null;
@@ -114,7 +77,6 @@ function windowLength(window) {
 export function renderFooter(state, mode = "full", env = process.env) {
   const thread = state?.thread ?? {};
   const model = thread.model ?? {};
-  reportThread(thread, env);
   const effective = mode === "auto" ? (env.HC_TERMINAL_ID ? "silent" : "compact") : mode;
   const items = [];
   const name = [model.display_name, model.reasoning_level].filter(Boolean).join(" ");

@@ -12,7 +12,7 @@ Shepherd is organized around two platform boundaries:
 | Layer | Directory | Responsibility |
 | --- | --- | --- |
 | Core | [`core/`](../core) | Single source of truth for wire schemas (`protocol.js`), agent provider detection & quota parsing (`providers.js`), Git status (`git.js`), naming (`naming.js`), path/OS helpers (`platform.js`), inventory (`inventory.js`), event journal (`journal.js`), screen registry (`screens.js`), and shared GPUI cards (`ui.js`, `card.js`, `copy.js`). |
-| Agent CLI | [`cli/`](../cli) & [`integrations/`](../integrations) | Unified Node.js ESM CLI (`shepherd`) handling status lines, `report`, the Codex MCP stdio server, harness hooks (`hook`, with OSC 7501 status for Copilot), activity events (`event`), actions sent back to a terminal (`act`), and on-demand `usage` probes. Drop-in third-party configs live under `integrations/`. |
+| Agent CLI | [`cli/`](../cli) & [`integrations/`](../integrations) | Unified Node.js ESM CLI (`shepherd`) handling status lines, the Codex MCP stdio server, harness hooks (`hook`, with OSC 7501 status for Copilot), activity events (`event`), actions sent back to a terminal (`act`), and on-demand `usage` probes. Drop-in third-party configs live under `integrations/`. |
 | Workspace & tool mods | [`mods/`](../mods) & [`layouts/Shepherd.json`](../layouts/Shepherd.json) | Five `shepherd-*` mods: one consolidated chrome mod (`shepherd-workspace`) plus four independent tool mods (`shepherd-chat`, `shepherd-project`, `shepherd-preview`, `shepherd-live`). |
 | Assembly & verification | [`scripts/install.mjs`](../scripts/install.mjs), [`tests/`](../tests), [`perf/`](../perf) | Self-contained mod installer (copies referenced `core/` files into each installed mod and rewrites imports, eliminating symlinks), unified `node --test` suite, and performance benchmarks. |
 
@@ -33,7 +33,7 @@ Background state and reconciliation inside `shepherd-workspace` are separated fr
 
 - `labels.js`: reconciles `shepherd.tab-name` and `shepherd.space-name` requests and cleans up idle default tabs.
 - `spaces.js`: schedules per-space Git status checks, worktree nesting, machine reconnects, and space colors.
-- `usage.js`: merges `shepherd.quota` labels with on-demand `shepherd usage <provider>` probes and publishes `shepherd.quota.accounts`.
+- `usage.js`: runs one `shepherd usage <provider>` probe per machine and provider and publishes `shepherd.quota.accounts`.
 - `sidebar.js`, `panels.js`, `badges.js`, `tree.js`: pure state helpers for sidebar geometry, panel persistence, badges, and helper trees.
 
 Independent tool mods remain separate so they can be used, upgraded, or omitted independently:
@@ -47,11 +47,11 @@ Independent tool mods remain separate so they can be used, upgraded, or omitted 
 
 ## Data flow
 
-1. On an agent machine, a harness invokes `shepherd statusline ...`, `shepherd report`, or `shepherd hook <harness> ...`.
-2. [`cli/report.mjs`](../cli/report.mjs) normalizes model, effort, context, cache, PR, and quota payloads and writes `shepherd.session` / `shepherd.quota` labels through `hc label` (deduplicated for 5 minutes). For Claude, the quota `at` is the time of the session's last API response, so an idle session's redraws never replace a newer reading.
-3. [`cli/hooks.mjs`](../cli/hooks.mjs) turns each harness hook into canonical events. [`cli/emit.mjs`](../cli/emit.mjs) appends them to a per-terminal log and writes the resulting state to the `shepherd.activity` label.
-4. On the viewing computer, [`mods/shepherd-workspace/state/usage.js`](../mods/shepherd-workspace/state/usage.js) merges labels with on-demand `shepherd usage <provider>` queries and publishes `shepherd.quota.accounts`.
-5. Views and external mods read labels and app feeds through [`core/protocol.js`](../core/protocol.js).
+1. On an agent machine, a harness invokes `shepherd hook <harness> <event>`. Optional `shepherd statusline` commands only render footers.
+2. [`cli/hook-session.mjs`](../cli/hook-session.mjs) reads complete JSONL records from the current session. It caches a file identifier, byte offset and session metrics alongside the activity state. Initial reads and catch-up reads cover at most the last 4 MiB for Codex or 1 MiB for other harnesses. Older fields can be missing until a new record arrives.
+3. [`cli/emit.mjs`](../cli/emit.mjs) logs the activity event and writes `shepherd.activity` and available `shepherd.session` data together. OpenCode sends session and activity changes in one hook. A session-only change leaves the activity log untouched.
+4. On the viewing computer, [`mods/shepherd-workspace/state/usage.js`](../mods/shepherd-workspace/state/usage.js) groups `shepherd usage <provider>` readings by account and publishes `shepherd.quota.accounts`.
+5. [`spaces.js`](../mods/shepherd-workspace/state/spaces.js) schedules Git and provider checks independently of agent events. Views and external mods read labels and app feeds through [`core/protocol.js`](../core/protocol.js).
 
 ## Chat sessions
 

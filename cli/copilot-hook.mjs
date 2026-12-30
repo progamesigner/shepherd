@@ -3,6 +3,7 @@
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { emitEvents, readStdin } from "./emit.mjs";
+import { hookLabels } from "./hook-session.mjs";
 import { translateStandardHook } from "./hooks.mjs";
 
 const OSC_BY_TYPE = {
@@ -66,7 +67,7 @@ export async function runCopilotHook(args, env = process.env) {
   const v2 = translateCopilotHook(args[0], data);
   if (!v2.length) return 0;
 
-  emitEvents(v2, { env, terminalId });
+  emitEvents(v2, { env, labels: hookLabels("copilot", COPILOT_EVENT_ALIAS[args[0]] ?? args[0], data, env) });
   const osc = OSC_BY_TYPE[v2[0].type];
   if (osc) {
     const tty = findTty();

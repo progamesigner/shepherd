@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { parseClaude, parseCodex, parseOpenCode, windowsOf, planName, bucketWindows } from "../../core/providers.js";
+import { parseClaude, parseCodex, parseOpenCode, planName, bucketWindows } from "../../core/providers.js";
 
 test("Codex windows are named by length, shortest first, omitting missing windows", () => {
   const weeklyOnly = parseCodex({
@@ -24,9 +24,6 @@ test("Claude windows keep 5h, 7d, and per-model order and omit unreported ones",
     seven_day_opus: { utilization: 50, resets_at: 1800500000 },
   });
   assert.deepEqual(w.map(x => x.label), ["5h", "7d", "Opus"]);
-
-  const legacy = windowsOf({ five_hour: { used: 20, resets: 1800000000 } });
-  assert.deepEqual(legacy.map(x => x.label), ["5h"]);
 });
 
 test("OpenCode Go reports only present windows", () => {

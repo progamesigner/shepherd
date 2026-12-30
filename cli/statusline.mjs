@@ -2,10 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { execFileSync, spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
-
-const CLI_ENTRY = fileURLToPath(new URL("./shepherd.mjs", import.meta.url));
+import { execFileSync } from "node:child_process";
 
 function usageText(agent) {
   const modes = agent === "claude" ? "auto|silent|compact|full|cache" : "auto|silent|compact|full";
@@ -75,19 +72,6 @@ export async function runStatusline(agent, args, env = process.env) {
   let raw = "";
   try { raw = fs.readFileSync(0, "utf8"); } catch {}
 
-  if (env.HC_TERMINAL_ID) {
-    try {
-      const child = spawn(process.execPath, [CLI_ENTRY, "report"], {
-        stdio: ["pipe", "ignore", "ignore"],
-        detached: true,
-        env,
-      });
-      child.on("error", () => {});
-      child.stdin.end(raw);
-      child.unref();
-    } catch {}
-  }
-
   if (mode === "auto") {
     if (!env.HC_TERMINAL_ID) mode = "compact";
     else if (agent === "claude") mode = "cache";
@@ -108,7 +92,7 @@ export async function runStatusline(agent, args, env = process.env) {
   const model = data?.model?.display_name || data?.model?.id || "?";
   const ctxRaw = data?.context_window?.current_context_used_percentage ?? data?.context_window?.used_percentage;
   const ctx = typeof ctxRaw === "number" && ctxRaw >= 0 ? Math.floor(ctxRaw) : null;
-  const effort = data?.effort?.level || "";
+  const effort = data?.effort?.level || data?.model?.effort || "";
   const cost = typeof data?.cost?.total_cost_usd === "number" ? data.cost.total_cost_usd : null;
 
   const project = path.basename(cwd.replace(/\/+$/, "")) || "~";

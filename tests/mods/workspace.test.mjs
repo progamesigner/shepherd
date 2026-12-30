@@ -80,6 +80,27 @@ const cx = {
   write_to_clipboard() {},
 };
 
+test("Fast comes from the hook while PR and CI follow the pane checkout", async () => {
+  const { header, contextCard, prPill } = await import("../../core/card.js");
+  const { badgeFor } = await import("../../mods/shepherd-workspace/state/badges.js");
+  const session = { model: "demo", effort: "high", fast: true };
+  const term = { labels: { "shepherd.session": JSON.stringify(session) } };
+  const pane = { terminal: "t1", branch: "work", cwd: "/repo", program: { agent: true } };
+  const git = { branch: "work", pr: { n: 42, state: "approved", url: "https://example.com/pr/42" }, ci: { state: "success" } };
+  store.set("shepherd.git.reviews", { '[null,"/repo"]': git });
+  const view = header(pane, term);
+  const start = labels.length;
+  contextCard(theme(), "demo", "t1", view.session, null, Date.now());
+  prPill(theme(), "test-pr", view.pr);
+  assert.ok(labels.slice(start).includes("High · ⚡ Fast"));
+  assert.ok(labels.slice(start).includes("#42"));
+  assert.equal(badgeFor(term, git).text, "#42 ✓");
+  assert.match(badgeFor(term, git).title, /Approved/);
+  assert.equal(header({ ...pane, branch: "other" }, term).pr, null);
+  assert.equal(header({ ...pane, terminal: "remote/t1" }, term).pr, null);
+  store.clear();
+});
+
 test("ShepherdWorkspace dispatches brand, agents, quota, tabs, pane, and menu views", () => {
   currentSpaces = [{ id: "s1", name: "Shepherd", active: true, tabs: [{ id: "tb1", name: "work", active: true }] }];
   currentPanes = [{ pane: "p1", tab: "tb1", terminal: "t1", cwd: "/home/user/shepherd", focused: true, program: { name: "Claude Code", key: "claude", agent: true } }];
@@ -208,7 +229,7 @@ test("Usage discovers a newly focused provider and retries transient failures on
   assert.equal(execCalls.length, 3);
 });
 
-test("Usage checks a reset window even when the label is recent", async t => {
+test("Usage ignores old terminal reports and polls again at reset", async t => {
   store.clear();
   execCalls = [];
   currentAgents = currentPanes = [];
@@ -225,13 +246,34 @@ test("Usage checks a reset window even when the label is recent", async t => {
   } }) });
   const u = new Usage(host);
   u.update(host);
-  assert.equal(execCalls.length, 0);
-  for (let i = 1; i <= 2; i++) {
+  await pending;
+  assert.equal(execCalls.length, 1);
+  for (let i = 2; i <= 3; i++) {
     now += 60000;
-    u.fallback(host);
+    u.poll(host);
     await pending;
     assert.equal(execCalls.length, i);
   }
+});
+
+test("Usage polls Antigravity on the agent machine and refreshes without a terminal report", async () => {
+  store.clear();
+  execCalls = [];
+  currentAgents = currentPanes = [];
+  currentTerminals = [{ address: "remote/t1", app: "agy", labels: {} }];
+  let pending;
+  const host = { ...cx, spawn(fn) { pending = fn(host); } };
+  execImpl = async () => ({ stdout: JSON.stringify({ usage: { windows: [{ id: "gemini-5h", used: 15 }] } }) });
+  const u = new Usage(host);
+  u.update(host);
+  await pending;
+  assert.deepEqual(execCalls, [["shepherd", ["usage", "antigravity"], { on: "remote" }]]);
+  assert.equal(store.get("shepherd.quota.accounts")[0].windows[0].left, 85);
+  store.set("shepherd.quota.refresh", 1);
+  u.update(host);
+  await pending;
+  assert.equal(execCalls.length, 2);
+  assert.equal(store.get("shepherd.quota.status").message, "1 updated");
 });
 
 test("Usage polls `shepherd usage <provider>` and publishes sorted accounts feed", async () => {
@@ -249,11 +291,11 @@ test("Usage polls `shepherd usage <provider>` and publishes sorted accounts feed
   currentAgents = [{ address: "t1", app: "claude" }];
   currentPanes = [];
   const u = new Usage(cx);
-  u.fallback(cx, true);
+  u.poll(cx, true);
   await new Promise(r => setTimeout(r, 10));
   assert.equal(execCalls[0][0], "shepherd");
   assert.deepEqual(execCalls[0][1], ["usage", "claude"]);
-  const list = entries(Date.now(), currentTerminals);
+  const list = entries(Date.now());
   assert.equal(list.length, 1);
   assert.equal(list[0].windows[0].used, 30);
 });
@@ -346,4 +388,68 @@ test("Chat toolbar shows only the target pane's branch and folder in a split tab
   assert.ok(labels.includes("/second"));
   assert.ok(!labels.includes("other"));
   store.delete("shepherd.chat");
+});
+
+test("review lookups share one request per branch and ignore results after a switch", async t => {
+  const { SpaceState } = await import("../../mods/shepherd-workspace/state/spaces.js");
+  store.clear();
+  let now = Date.now(), branch = "first", finish, requests = 0;
+  t.mock.method(Date, "now", () => now);
+  const jobs = [];
+  const host = { ...cx, spawn(fn) { jobs.push(fn(host)); } };
+  currentSpaces = [{ id: "s", machine: "remote", tabs: [{ id: "tab" }] }];
+  currentPanes = ["/repo", "/repo/sub"].map((cwd, i) => ({ pane: i, tab: "tab", terminal: "remote/t" + i, cwd }));
+  execImpl = async (cmd, args) => {
+    if (args.includes("status")) return { code: 0, stdout: "# branch.head " + branch };
+    if (args.includes("rev-parse")) return { code: 0, stdout: "/repo\n/repo/.git\n" };
+    if (cmd === "git") return { code: 0, stdout: "git@github.com:demo/repo.git" };
+    requests++;
+    if (branch === "first") await new Promise(resolve => { finish = resolve; });
+    return { code: 0, stdout: JSON.stringify([{ headRefName: args.find(a => a.startsWith("--head=")).slice(7),
+      number: branch === "second" ? 2 : 1, url: "https://example.com/pr" }]) };
+  };
+  const state = new SpaceState(host);
+  const keys = state.due(now, currentSpaces, currentPanes);
+  assert.equal(keys.size, 2);
+  for (const key of keys) await state.check(key, host);
+  assert.equal(requests, 1);
+  branch = "second";
+  for (const key of keys) await state.check(key, host);
+  await Promise.resolve();
+  finish();
+  await Promise.all(jobs);
+  state.share();
+  assert.equal(requests, 2);
+  const reviews = Object.values(store.get("shepherd.git.reviews"));
+  assert.equal(reviews.length, 2);
+  assert.ok(reviews.every(r => r.branch === "second" && r.pr.n === 2));
+  now += 6 * 60000;
+  execImpl = async () => { throw Error("offline"); };
+  for (const key of keys) await state.check(key, host);
+  state.share();
+  assert.deepEqual(store.get("shepherd.git.reviews"), {});
+});
+
+test("usage follows the CLI login on each machine and coalesces duplicate terminals", async () => {
+  store.clear();
+  currentAgents = currentPanes = [];
+  currentTerminals = ["one/t1", "one/t2", "two/t1"].map(address => ({ address, app: "claude" }));
+  execCalls = [];
+  let login = "shared";
+  execImpl = async (_, args, { on }) => ({ stdout: JSON.stringify({
+    account: { id: on === "one" ? login : "shared" }, usage: { five_hour: { utilization: 20 } },
+  }) });
+  const jobs = [];
+  const host = { ...cx, spawn(fn) { jobs.push(fn(host)); } };
+  const u = new Usage(host);
+  u.update(host);
+  await Promise.all(jobs);
+  assert.equal(execCalls.length, 2);
+  assert.deepEqual(store.get("shepherd.quota.accounts")[0].users, ["one/t1", "one/t2", "two/t1"]);
+  login = "changed";
+  u.poll(host, true);
+  await Promise.all(jobs);
+  const accounts = store.get("shepherd.quota.accounts");
+  assert.deepEqual(accounts.find(a => a.key === "claude:shared").users, ["two/t1"]);
+  assert.deepEqual(accounts.find(a => a.key === "claude:changed").users, ["one/t1", "one/t2"]);
 });

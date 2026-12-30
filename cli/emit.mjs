@@ -28,7 +28,7 @@ export function loadState(stateFile) {
   try { return JSON.parse(fs.readFileSync(stateFile, "utf8")); } catch { return initialActivity(); }
 }
 
-function saveAtomic(filePath, content) {
+export function saveAtomic(filePath, content) {
   const tmp = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2, 8)}`;
   fs.writeFileSync(tmp, content);
   fs.renameSync(tmp, filePath);
@@ -74,21 +74,25 @@ function appendLog(dir, logFile, events, checkTrim) {
   } catch {}
 }
 
-function defaultWriteLabel(terminalId, payload, env) {
+function defaultWriteLabel(terminalId, payload, env, labels) {
   if (!terminalId) return;
   try {
-    execFileSync("hc", ["label", terminalId, `${LABELS.activity}=${payload}`], { env, stdio: "ignore", timeout: 3000 });
+    if (payload) labels = [`${LABELS.activity}=${payload}`, ...labels];
+    execFileSync("hc", ["label", terminalId, ...labels], { env, stdio: "ignore", timeout: 3000 });
   } catch {}
 }
 
-export function emitEvents(rawEvents, { env = process.env, terminalId = env.HC_TERMINAL_ID, writeLabel = defaultWriteLabel } = {}) {
+export function emitEvents(rawEvents, { env = process.env, terminalId = env.HC_TERMINAL_ID, labels = [], writeLabel = defaultWriteLabel } = {}) {
   const normalized = [];
   const now = Date.now();
   for (const raw of rawEvents) {
     const e = normalizeEvent(raw, now);
     if (e) normalized.push(e);
   }
-  if (!normalized.length) return { events: [], state: null };
+  if (!normalized.length) {
+    if (labels.length) writeLabel(terminalId, null, env, labels);
+    return { events: [], state: null };
+  }
 
   const { dir, logFile, stateFile } = eventPaths(env, terminalId);
   let state = loadState(stateFile);
@@ -100,7 +104,7 @@ export function emitEvents(rawEvents, { env = process.env, terminalId = env.HC_T
   appendLog(dir, logFile, normalized, checkTrim);
   const serialized = JSON.stringify(state);
   saveAtomic(stateFile, serialized);
-  writeLabel(terminalId, serialized, env);
+  writeLabel(terminalId, serialized, env, labels);
   return { events: normalized, state };
 }
 

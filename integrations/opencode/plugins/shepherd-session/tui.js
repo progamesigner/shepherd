@@ -1,13 +1,14 @@
-// Shepherd's OpenCode TUI plugin: reports the shown session's model and context to `shepherd report`.
+// Shepherd's OpenCode TUI plugin: sends session and activity changes through one hook.
 import { spawn } from "node:child_process";
 
 const EVERY = 2000;
 
-function send(args, input) {
+function send(session, events) {
   try {
-    const child = spawn("shepherd", args, { stdio: ["pipe", "ignore", "ignore"], detached: true });
+    const child = spawn("shepherd", ["hook", "opencode", "session.updated"], { stdio: ["pipe", "ignore", "ignore"], detached: true });
     child.on("error", () => {});
-    child.stdin.end(input);
+    child.stdin.on("error", () => {});
+    child.stdin.end(JSON.stringify({ session, events }));
     child.unref();
   } catch {}
 }
@@ -17,22 +18,23 @@ async function setup(api) {
   const models = new Map();
   let reported, loading, started, lastActivity;
 
-  function syncActivity(id, messages) {
+  function activity(id, messages) {
     const last = messages.at(-1);
     const parts = Array.isArray(last?.parts) ? last.parts : [];
     const runningTool = parts.findLast(p => p?.type === "tool" && (p.state?.status === "running" || p.state?.status === "pending"));
-    const status = api.data.session.status?.(id);
+    let status;
+    try { status = api.data.session.status?.(id); } catch {}
     const sig = runningTool
       ? `tool:${runningTool.callID || runningTool.id || ""}:${runningTool.tool || ""}`
       : status?.type === "busy" ? `busy:${last?.id || ""}`
       : status?.type === "error" ? `error:${status.message || ""}`
       : "idle";
-    if (sig === lastActivity) return;
+    if (started === id && sig === lastActivity) return [];
     lastActivity = sig;
 
     const events = [];
-    if (!started) {
-      started = true;
+    if (started !== id) {
+      started = id;
       events.push({ type: "session.started", source: "opencode", agent: "opencode" });
     }
     if (runningTool) {
@@ -50,7 +52,7 @@ async function setup(api) {
     } else {
       events.push({ type: "turn.completed", source: "opencode", reason: "done" });
     }
-    send(["event", "emit"], events.map(e => JSON.stringify(e)).join("\n") + "\n");
+    return events;
   }
 
   async function load() {
@@ -66,13 +68,9 @@ async function setup(api) {
     try { return api.data.session.root(route.sessionID) || route.sessionID; } catch { return route.sessionID; }
   }
 
-  function tick() {
-    const id = shown();
-    if (!id) return;
-    const messages = api.data.session.message.list(id) ?? [];
-    try { syncActivity(id, messages); } catch {}
+  function sessionInfo(messages) {
     const step = messages.findLast(m => m?.type === "assistant" && m.tokens);
-    if (!step?.model?.id) return;
+    if (!step?.model?.id) return null;
     const key = `${step.model.providerID}/${step.model.id}`;
     const info = models.get(key);
     if (!info && !loading) loading = load().finally(() => { loading = null; });
@@ -81,19 +79,27 @@ async function setup(api) {
     const given = n(t.input) + n(t.cache?.read) + n(t.cache?.write);
     const size = info?.context || null;
     const variant = step.model.variant && step.model.variant !== "default" ? step.model.variant : null;
-    const line = JSON.stringify({
-      model: { display_name: info?.name ?? step.model.id, id: step.model.id },
-      effort: { level: variant },
-      context_window: {
-        used_percentage: size && used ? Math.min(100, (used * 100) / size) : null,
-        total_input_tokens: used || null,
-        context_window_size: size,
-      },
-      prompt_cache: { hit_ratio: given ? n(t.cache?.read) / given : null },
-    });
-    if (line === reported) return;
+    return {
+      model: info?.name ?? step.model.id, model_id: step.model.id, effort: variant,
+      thinking: n(t.reasoning) > 0, tokens: used || null, size,
+      cache: given ? Math.floor(100 * n(t.cache?.read) / given) : null,
+    };
+  }
+
+  function tick() {
+    const id = shown();
+    if (!id) {
+      if (started) send(null, [{ type: "session.ended" }]);
+      started = reported = null;
+      return;
+    }
+    const messages = api.data.session.message.list(id) ?? [];
+    const events = activity(id, messages);
+    const session = sessionInfo(messages);
+    const line = JSON.stringify(session);
+    if (!events.length && line === reported) return;
     reported = line;
-    send(["report"], line);
+    send(session, events);
   }
 
   await load();

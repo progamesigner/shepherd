@@ -13,20 +13,23 @@ const count = Number(process.argv[3] ?? 256);
 const store = new Map(), terms = [], ps = [], rooms = [];
 const now = 1800000000000;
 Date.now = () => now;
+const usage = {};
+store.set("shepherd.usage", usage);
 for (let i = 0; i < count; i++) {
-  const address = "host/t" + i, tab = "tab" + i;
-  const quota = {
-    provider: "claude", account: { id: "a" + (i % 8) }, at: now - i,
-    five_hour: { used: i % 100, resets: now + 3600000 }, seven_day: { used: 30, resets: now + 86400000 },
+  const machine = "host" + (i % 8);
+  const address = machine + "/t" + i, tab = "tab" + i;
+  usage[machine] = {
+    key: "claude:" + machine, machines: [machine], provider: "claude", account: { id: machine }, at: now - i,
+    windows: [{ label: "5h", used: i % 100, resets: now + 3600000 }, { label: "7d", used: 30, resets: now + 86400000 }],
   };
-  terms.push({ address, app: "claude", program: { icon: "claude.svg" }, labels: { "shepherd.quota": JSON.stringify(quota) } });
+  terms.push({ address, app: "claude", program: { icon: "claude.svg" }, labels: {} });
   ps.push({ terminal: address, tab, pane: i, cwd: "/work/" + i, program: { agent: true } });
-  rooms.push({ id: "s" + i, machine: "host", tabs: [{ id: tab }] });
+  rooms.push({ id: "s" + i, machine, tabs: [{ id: tab }] });
 }
 let reads = 0;
 export { View } from "../tests/support/host.mjs";
 export const agents = () => (reads++, terms), terminals = agents, panes = () => (reads++, ps);
-export const spaces = () => (reads++, rooms), machines = () => [], focused = () => ({ terminal: "host/t0" });
+export const spaces = () => (reads++, rooms), machines = () => [], focused = () => ({ terminal: "host0/t0" });
 export const shared = key => store.get(key), setShared = (k, v) => store.set(k, v);
 export const theme = () => ({}), props = theme, window = () => ({ active: true });
 export const layout = () => null, home = layout, updates = layout, openOverlay = layout, closeOverlay = layout;
@@ -35,7 +38,7 @@ const el = new Proxy({}, { get: () => div });
 export function div() { return el; }
 export const h_flex = div, v_flex = div, svg = div, image = div;
 export const TextView = div, TextareaState = div, Textarea = div, ScrollHandle = div, Popover = div;
-export const settings = div, appHome = div, nextCommand = div, notify = div, checking = div;
+export const pickFiles = div, settings = div, appHome = div, nextCommand = div, notify = div, checking = div;
 
 const mock = mockHost(import.meta.url);
 const load = file => import(pathToFileURL(resolve(root, "mods", file)));
@@ -56,10 +59,9 @@ async function measure() {
   const workloads = {
     quota: () => view.render(cx),
     changing: () => {
-      const t = terms[tick++ % count], q = JSON.parse(t.labels["shepherd.quota"]);
+      const q = usage["host" + (tick++ % Math.min(count, 8))];
       q.at = now + tick;
-      q.five_hour.used = tick % 100;
-      t.labels["shepherd.quota"] = JSON.stringify(q);
+      q.windows[0].used = tick % 100;
       view.render(cx);
     },
     spaces: () => state.due(now, rooms, ps),

@@ -11,13 +11,13 @@ export const runs = re => a => [
   a?.foreground?.name, baseName(a?.foreground?.argv?.[0]), baseName(a?.argv?.at?.(-1)),
 ].some(v => typeof v === "string" && re.test(v));
 
-// In display order. `fallback`: queried on the login's machine when no label is fresh.
+// In display order.
 export const PROVIDERS = {
-  claude: { name: "Claude", app: "Claude Code", fallback: true, is: runs(/^claude([- ]code)?$/i) },
-  codex: { name: "Codex", app: "Codex", fallback: true, is: runs(/^codex$/i) },
-  copilot: { name: "Copilot", app: "GitHub Copilot", fallback: true, is: runs(/copilot/i) },
-  opencode: { name: "OpenCode", app: "OpenCode", fallback: true, is: runs(/^open ?code$/i) },
-  antigravity: { name: "Antigravity", app: "Antigravity CLI", fallback: false, is: runs(/antigravity|^agy$/i) },
+  claude: { name: "Claude", app: "Claude Code", is: runs(/^claude([- ]code)?$/i) },
+  codex: { name: "Codex", app: "Codex", is: runs(/^codex$/i) },
+  copilot: { name: "Copilot", app: "GitHub Copilot", is: runs(/copilot/i) },
+  opencode: { name: "OpenCode", app: "OpenCode", is: runs(/^open ?code$/i) },
+  antigravity: { name: "Antigravity", app: "Antigravity CLI", is: runs(/antigravity|^agy$/i) },
 };
 
 export const ORDER = Object.keys(PROVIDERS);
@@ -73,8 +73,6 @@ export const mainWindows = (five, seven, models = []) => [
   ...(known(seven) ? [windowOf("7d", "7d", "7d", seven, SPAN.seven_day)] : []),
   ...models.filter(known).map(m => windowOf(m.label, m.label, null, m, SPAN.seven_day)),
 ];
-
-export const windowsOf = e => (Array.isArray(e.windows) ? e.windows : mainWindows(e.five_hour, e.seven_day, e.models));
 
 const PERIOD = { "5h": 5 * HOUR, five_hour: 5 * HOUR, daily: SPAN.day, weekly: SPAN.seven_day, monthly: 30 * SPAN.day };
 const periodShort = span =>
@@ -157,7 +155,10 @@ export function parseOpenCode(usage) {
   ].filter(known);
 }
 
-export const PARSE = { claude: parseClaude, codex: parseCodex, copilot: parseCopilot, opencode: parseOpenCode };
+export const PARSE = {
+  claude: parseClaude, codex: parseCodex, copilot: parseCopilot, opencode: parseOpenCode,
+  antigravity: usage => bucketWindows(usage.windows ?? []),
+};
 
 const PLANS = {
   codex: {

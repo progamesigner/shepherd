@@ -1,7 +1,7 @@
 // Agent context meter, hover card, and PR pill shared by pane headers and the tab bar.
 
 import { inTime } from "./ui.js";
-import { accounts, accountFor, session as readSession, activity as readActivity, safeURL } from "./protocol.js";
+import { SHARED, reviewFor, accounts, accountFor, session as readSession, activity as readActivity, safeURL } from "./protocol.js";
 import { summarizeActivity } from "./activity.js";
 import { cap, modelName } from "./providers.js";
 import { folder as shortenFolder, openWithHost } from "./platform.js";
@@ -20,7 +20,7 @@ export function header(pane, terminal) {
   const acct = agent ? accountFor(accounts(shared), pane.terminal) : null;
   const tight = (acct?.windows ?? []).slice(0, 2).filter(w => Number.isFinite(w.left) && 100 - w.left >= QUOTA_AT);
   const ctx = Number.isFinite(session?.ctx) ? session.ctx : null;
-  const pr = typeof session?.pr?.n === "number" ? session.pr : null;
+  const pr = reviewFor(shared(SHARED.reviews), pane)?.pr ?? null;
   return { session, activity, acct, tight, ctx, pr };
 }
 

@@ -9,8 +9,7 @@ const USAGE = `Usage: shepherd statusline codex [--mode silent|compact|full|auto
                                         Start a new conversation in Chat
        shepherd chat acp -- PROGRAM [ARGS...]
                                         Start an ACP agent over stdio
-       shepherd report                  Read status line JSON from stdin
-       shepherd usage claude|codex|copilot|opencode
+       shepherd usage claude|codex|copilot|opencode|antigravity
                                         Query signed-in provider usage as JSON
        shepherd hook claude|copilot|antigravity|codex|opencode EVENT
                                         Report a harness hook event
@@ -41,8 +40,6 @@ async function main(argv) {
     case "chat":
       if (sub === "rpc" && rest.length === 3) return (await import("./chat.mjs")).client(...rest);
       return (await import("./chat.mjs")).serve(sub, rest);
-    case "report":
-      return (await import("./report.mjs")).runReport(argv.slice(1));
     case "event":
       return (await import("./emit.mjs")).runEvent(argv.slice(1));
     case "act":

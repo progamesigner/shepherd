@@ -1,7 +1,7 @@
 // Cross-machine terminal inventory and handoff delivery tracking.
 // Pure ESM with no host imports; reusable by external mods (e.g., Raven's Rest).
 
-import { LABELS, session as readSession, handoff } from "./protocol.js";
+import { LABELS, reviewFor, session as readSession, handoff } from "./protocol.js";
 
 function district(id, name) {
   return { id, name, counts: {}, total: 0, oldest: null };
@@ -15,7 +15,7 @@ function countDesk(group, desk) {
   }
 }
 
-export function* inventorySteps(spaces, panes, terminals, agents) {
+export function* inventorySteps(spaces, panes, terminals, agents, reviews) {
   const desks = new Map();
   const sites = new Map();
   const active = spaces.find(s => s.active);
@@ -73,7 +73,7 @@ export function* inventorySteps(spaces, panes, terminals, agents) {
       activity: [report.msg, report.title, title, t.foreground?.name].find(v => typeof v === "string" && v.trim()) || "",
       progress: report.progress, thinking: session?.thinking === true, branch: pane?.branch, receipt: handoff(t),
       cwd: pane?.cwd ?? t.cwd ?? t.foreground?.cwd ?? "", model: session?.model, effort: session?.effort,
-      fast: session?.fast === true, ctx: session?.ctx, pr: session?.pr,
+      fast: session?.fast === true, ctx: session?.ctx, pr: reviewFor(reviews, pane)?.pr,
       tokens: session?.tokens, size: session?.size,
       program: agent?.program ?? pane?.program ?? t.program,
       label: pane?.name || t.labels?.[LABELS.paneName] || t.name || tab?.name || name,

@@ -31,6 +31,8 @@ Agents and scripts can [supply badges and links](data.md#terminal-labels). The v
 
 A single pane uses the toolbar for its name, folder, Git status, pull request and agent details. Enable **Single pane header** to give it a separate header. Split tabs show a header on each pane.
 
+For [pull requests and CI](integrations.md#pull-requests-and-ci), Shepherd checks the branch in each pane’s working directory. You can use these badges without an agent or a status line.
+
 Double-click the pane name to rename it or its terminal ID to copy the address. Hover over the context bar for token counts, model, effort, fast mode, cache hits and quota details when available.
 
 - **Context** measures how much of the model's window you have used. The warning starts at 80%.

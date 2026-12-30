@@ -68,7 +68,7 @@ cd ~/.config/herdr-app/mods && rm -rf shepherd-brand shepherd-menu shepherd-pane
 cd ~/.local/bin && rm -rf .shepherd-libexec shepherd-report shepherd-handoff shepherd-codex-statusline shepherd-copilot-status
 ```
 
-Before you delete the old commands, change any status line or hook setting that still calls them. `shepherd-report` is now `shepherd report`, and the [agent setup page](integrations.md) has the current command for each agent.
+Before you delete the old commands, change any status line or hook setting that still calls them. Use the [agent hooks](integrations.md#activity-hooks-protocol-v2) in place of `shepherd-report` or `shepherd report`.
 
 ## Remove
 

@@ -18,8 +18,7 @@ Terminal labels travel with each terminal through `herdr-core`. `label(terminal,
 | `shepherd.ci` | Script | `{"state":"failed","url":"https://example.com/build/1"}`. |
 | `shepherd.preview` | Script | `http(s)` URL or `{"platform":"ios","target":"mac"}`. |
 | `shepherd.chat-server` | `shepherd chat <agent>` | Session ID (16 hexadecimal characters) for the terminal’s local Chat socket. Empty when the session ends normally. |
-| `shepherd.session` | `shepherd report` | Version 1 session JSON; read with `session(terminal)`. |
-| `shepherd.quota` | `shepherd report` | Version 1 quota JSON (`used` percentages); read with `quota(terminal)`. |
+| `shepherd.session` | `shepherd hook` | Version 1 session JSON; read with `session(terminal)`. |
 | `shepherd.activity` | `shepherd event emit` / hooks | Version 2 projected activity snapshot; read with `activity(terminal)`. |
 | `shepherd.handoff` | `shepherd act <id> handoff` | `{"from":"t7","title":"...","at":1800000000000}`; read with `handoff(terminal)`. |
 | `shepherd.snooze` | Workspace sidebar | `{"until":ms,"from":"status","at":ms}`; read with `snooze(terminal)`. |
@@ -37,14 +36,15 @@ Terminal labels travel with each terminal through `herdr-core`. `label(terminal,
   "tokens": 80000,
   "size": 200000,
   "model_id": "claude-opus-4",
-  "cache": 85,
-  "pr": { "n": 42, "url": "https://example.com/pr/42", "state": "pending", "kind": "pr" }
+  "cache": 85
 }
 ```
 
-## Quota schema (`shepherd.quota`)
+The `fast` and `thinking` flags are true when the harness explicitly enables the mode or, without a switch, when the latest response shows it. False can also mean the harness omitted the signal. The hook session cache and terminal label contain no reasoning text. See [agent setup](integrations.md#activity-hooks-protocol-v2) for source limits.
 
-Terminal labels store **used** percentages; the app feed `shepherd.quota.accounts` exposes **left** percentages (`100 - used`). [`core/providers.js`](../core/providers.js) normalizes reset timestamps to epoch milliseconds and handles provider-specific window shapes (Claude `five_hour`/`seven_day`/per-model, Codex `primary_window`/`secondary_window`, Copilot `quota_snapshots`, OpenCode Go `rolling`/`weekly`/`monthly`, Antigravity `windows` buckets).
+## Account quota
+
+The CLI returns **used** percentages after provider normalization. The app feed `shepherd.quota.accounts` exposes **left** percentages (`100 - used`). [`core/providers.js`](../core/providers.js) normalizes reset timestamps to epoch milliseconds and handles provider-specific window shapes (Claude `five_hour`/`seven_day`/per-model, Codex `primary_window`/`secondary_window`, Copilot `quota_snapshots`, OpenCode Go `rolling`/`weekly`/`monthly`, Antigravity `windows` buckets).
 
 ## Activity schema (`shepherd.activity`)
 
@@ -73,6 +73,7 @@ Materialized by [`core/activity.js`](../core/activity.js) from the per-terminal 
 | --- | --- | --- |
 | `accounts(shared)` | `shepherd.quota.accounts` | Accounts sorted by urgency, with `users` (full terminal addresses) and `windows` (`label`, `left`, `resets`, `span`, `out`). |
 | `events(shared)` | `shepherd.events` | Agent state transitions (up to 400 entries / 3 days). |
+| `reviewFor(shared(SHARED.reviews), pane)` | `shepherd.git.reviews` | Branch, PR or MR and CI for a checkout. Pass this feed as the fifth argument to `inventorySteps` to include PR details. |
 | `spaceGit(shared, id)` | `shepherd.spaces.git` | Per-space `{ branch, ahead, behind, dirty }` or `null`. |
 
 Always match full terminal addresses (including machine prefix) using `accountFor(accounts(shared), terminal.address)`.

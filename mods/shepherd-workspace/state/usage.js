@@ -1,11 +1,10 @@
 // Quota aggregation and on-demand provider polling via `shepherd usage <provider>`.
 
 import { agents, terminals, panes, exec, shared, setShared } from "herdr";
-import { LABELS, SHARED, quota } from "../../../core/protocol.js";
-import { PROVIDERS, ORDER, providerOf, accountKey, PARSE, bucketWindows, planName, mainWindows, toMs, win, windowsOf } from "../../../core/providers.js";
+import { SHARED } from "../../../core/protocol.js";
+import { PROVIDERS, ORDER, providerOf, accountKey, PARSE, planName } from "../../../core/providers.js";
 import { machineOf } from "../../../core/platform.js";
 
-const FRESH_MS = 10 * 60000;
 const POLL_MS = 5 * 60000;
 const CHECK_MS = 60000;
 const MAX_RETRY_MS = 30 * 60000;
@@ -22,69 +21,27 @@ export function* running(terms, active, ps) {
   for (const [id, t] of extra) if (id && !byAddress.has(id)) yield t;
 }
 
-export function fromLabel(terminal) {
-  const q = quota(terminal);
-  if (!q || !Object.hasOwn(PROVIDERS, q.provider)) return null;
-  const machine = machineOf(terminal.address);
-  return {
-    key: accountKey(q.provider, q.account, machine),
-    provider: q.provider,
-    account: q.account ?? {},
-    plan: q.plan ?? null,
-    windows: Array.isArray(q.windows) ? bucketWindows(q.windows)
-      : mainWindows(win(q.five_hour?.used, q.five_hour?.resets), win(q.seven_day?.used, q.seven_day?.resets)),
-    at: toMs(q.at) ?? 0,
-    source: q.source ?? "status line",
-    machines: [machine],
-  };
-}
-
-const reports = [];
 let last;
 
-export function reportFor(terminal, index) {
-  const raw = terminal.labels?.[LABELS.quota], address = terminal.address, prev = reports[index];
-  return prev && prev.address === address && prev.raw === raw ? prev : { address, raw, entry: fromLabel(terminal) };
-}
-
-export function entries(now, terms = terminals()) {
+export function entries(now) {
   const store = shared(SHARED.quotaStore), saved = JSON.stringify(store);
-  let changed = reports.length !== terms.length;
-  reports.length = terms.length;
-  terms.forEach((t, i) => {
-    const report = reportFor(t, i);
-    if (reports[i] !== report) changed = true;
-    reports[i] = report;
-  });
-  if (!changed && last && now >= last.at && now < last.reset && saved === last.saved) return last.list;
-
+  if (last && now >= last.at && now < last.reset && saved === last.saved) return last.list;
   let reset = Infinity;
   const byKey = new Map();
-  const add = e => {
-    if (!e) return;
+  for (const e of Object.values(store ?? {})) {
     const old = byKey.get(e.key);
-    if (!old) {
-      byKey.set(e.key, { ...e, machines: [...(e.machines ?? [])] });
-      return;
-    }
-    const machines = old.machines;
-    for (const m of e.machines ?? []) if (!machines.includes(m)) machines.push(m);
-    const latest = old.at >= e.at ? old : e, prior = latest === old ? e : old;
-    const org = latest.account?.org;
-    if (org && prior.account?.org && org !== prior.account.org) {
-      if (latest !== old) byKey.set(e.key, { ...latest, machines });
-      return;
-    }
-    const account = { ...prior.account, ...latest.account }, plan = latest.plan ?? prior.plan;
-    if (latest !== old) byKey.set(e.key, { ...latest, machines, account, plan });
-    else { old.account = account; old.plan = plan; }
-  };
-  for (const e of Object.values(store ?? {})) add(e);
-  for (const report of reports) add(report.entry);
+    const machines = old?.machines ?? [];
+    for (const m of e.machines) if (!machines.includes(m)) machines.push(m);
+    if (!old || e.at > old.at) byKey.set(e.key, { ...e, machines });
+  }
   for (const e of byKey.values()) {
-    for (const w of windowsOf(e)) if (w.resets > now) reset = Math.min(reset, w.resets);
     e.plan = planName(e.provider, e.plan, e.account);
-    e.windows = windowsOf(e).map(w => (w.resets && w.resets <= now ? { ...w, used: null, resets: null, rolled: true } : w));
+    e.windows = e.windows.map(w => {
+      if (!w.resets) return w;
+      if (w.resets <= now) return { ...w, used: null, resets: null, rolled: true };
+      reset = Math.min(reset, w.resets);
+      return w;
+    });
   }
   const rank = p => (ORDER.includes(p) ? ORDER.indexOf(p) : ORDER.length);
   const list = [...byKey.values()].sort((a, b) => (a.provider === b.provider ? b.at - a.at : rank(a.provider) - rank(b.provider)));
@@ -131,11 +88,11 @@ function runsOut(key, w, at, now) {
 }
 
 function publish() {
-  const terms = terminals(), now = Date.now(), list = entries(now, terms), byAddress = new Map(reports.map(r => [r.address, r.entry]));
+  const terms = terminals(), now = Date.now(), list = entries(now);
   const users = new Map(list.map(e => [e.key, []]));
   for (const a of running(terms, agents(), panes())) {
-    const own = byAddress.get(a.address), p = !own && providerOf(a);
-    const key = own?.key ?? (p && list.find(e => e.provider === p && e.machines?.includes(machineOf(a.address)))?.key);
+    const p = providerOf(a);
+    const key = p && list.find(e => e.provider === p && e.machines.includes(machineOf(a.address)))?.key;
     users.get(key)?.push(a.address);
   }
   const out = list.map(e => ({
@@ -154,7 +111,7 @@ export class Usage {
     this.errors = new Map();
     publish();
     cx.timer.every(CHECK_MS, cx => {
-      this.fallback(cx);
+      this.poll(cx);
       publish();
       cx.notify();
     });
@@ -167,34 +124,22 @@ export class Usage {
     if (!manual && this.missing === missing) return;
     this.asked = asked;
     this.missing = missing;
-    this.fallback(cx, manual);
+    this.poll(cx, manual);
   }
 
-  fallback(cx, manual = false) {
+  poll(cx, manual = false) {
     const now = Date.now();
-    const fresh = new Set(), terms = terminals();
-    for (const [i, t] of terms.entries()) {
-      const e = reportFor(t, i).entry;
-      if (e && now - e.at < FRESH_MS && e.windows.length &&
-          e.windows.every(w => typeof w.used === "number" && (!w.resets || w.resets > now))) {
-        fresh.add(`${machineOf(t.address)}|${e.provider}`);
-      }
-    }
-    const wanted = new Set(), reporting = new Set();
-    for (const a of running(terms, agents(), panes())) {
-      for (const [p, def] of Object.entries(PROVIDERS)) {
-        const job = `${machineOf(a.address)}|${p}`;
-        if (!def.is(a)) continue;
-        if (!def.fallback) reporting.add(job);
-        else if (manual || !fresh.has(job)) wanted.add(job);
-      }
+    const wanted = new Set();
+    for (const a of running(terminals(), agents(), panes())) {
+      const provider = providerOf(a);
+      if (provider) wanted.add(`${machineOf(a.address)}|${provider}`);
     }
     if (manual) {
       for (const e of Object.values(shared(SHARED.quotaStore) ?? {})) {
-        if (!PROVIDERS[e.provider]?.fallback) continue;
+        if (!Object.hasOwn(PROVIDERS, e.provider)) continue;
         for (const machine of e.machines ?? []) wanted.add(`${machine}|${e.provider}`);
       }
-      this.refresh = { pending: new Set(wanted), updated: 0, waiting: reporting.size, failures: [] };
+      this.refresh = { pending: new Set(wanted), updated: 0, failures: [] };
       this.progress();
     }
     for (const job of wanted) {
@@ -225,7 +170,7 @@ export class Usage {
             source: "usage endpoint",
             machines: [m],
           };
-          setShared(SHARED.quotaStore, { ...(shared(SHARED.quotaStore) ?? {}), [e.key]: e });
+          setShared(SHARED.quotaStore, { ...(shared(SHARED.quotaStore) ?? {}), [job]: e });
           for (const w of windows) if (w.resets > e.at) reset = Math.min(reset, w.resets);
           this.errors.delete(job);
           ok = true;
@@ -250,11 +195,10 @@ export class Usage {
   }
 
   progress() {
-    const { pending, updated, waiting, failures } = this.refresh;
+    const { pending, updated, failures } = this.refresh;
     const done = updated + failures.length;
     const message = pending.size ? `Refreshing ${done} of ${done + pending.size}…`
-      : [updated && `${updated} updated`, failures.length && `${failures.length} failed`,
-        waiting && `${waiting} awaiting report`].filter(Boolean).join(" · ") || "No active providers";
+      : [updated && `${updated} updated`, failures.length && `${failures.length} failed`].filter(Boolean).join(" · ") || "No active providers";
     setShared(SHARED.quotaStatus, { at: Date.now(), busy: pending.size > 0, message, failures: [...failures] });
     if (!pending.size) this.refresh = null;
   }

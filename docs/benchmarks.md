@@ -16,12 +16,12 @@ Benchmarks live under [`perf/`](../perf):
 
 ```sh
 node --expose-gc perf/render.mjs
-node perf/report.mjs
+node perf/hook.mjs
 node perf/size.mjs
 ```
 
 - `perf/render.mjs`: measures quota rendering, space Git scheduling, and chat history eviction/memory.
-- `perf/report.mjs`: times `shepherd report` end-to-end against a local offline `hc` stub.
+- `perf/hook.mjs`: times Codex hooks on unchanged and growing transcripts against a local offline `hc` stub.
 - `perf/size.mjs`: counts handwritten vs. third-party source lines and measures fresh installation size.
 
 ## Package a release

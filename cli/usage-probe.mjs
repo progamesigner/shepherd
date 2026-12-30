@@ -164,7 +164,44 @@ async function probeOpenCode(env) {
   return { account, usage };
 }
 
-const PROBES = { claude: probeClaude, codex: probeCodex, copilot: probeCopilot, opencode: probeOpenCode };
+function probeAntigravity(env) {
+  let result;
+  try {
+    result = JSON.parse(execFileSync("agy", ["usage", "--json"], {
+      env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: TIMEOUT_MS,
+    }));
+  } catch {
+    return { error: "Could not run agy usage --json" };
+  }
+  if (result?.status !== "SUCCESS") return { error: "No Antigravity quota response" };
+  const windows = [];
+  const groups = result.command?.data?.groups;
+  if (Array.isArray(groups)) {
+    for (const group of groups) {
+      if (!Array.isArray(group?.buckets)) continue;
+      for (const bucket of group.buckets) {
+        const { id, window, remaining_fraction: left, reset_time: resets } = bucket ?? {};
+        if (typeof id !== "string" || !id || !Number.isFinite(left) || left < 0 || left > 1) continue;
+        if (resets != null && (typeof resets !== "string" || !Number.isFinite(Date.parse(resets)))) continue;
+        windows.push({ id, window, used: Math.round((1 - left) * 1000) / 10, resets: resets ?? null });
+      }
+    }
+  }
+  if (windows.length) return { usage: { windows } };
+  if (typeof result.response !== "string") return { error: "No Antigravity quota response" };
+  for (const line of result.response.split("\n")) {
+    const [group, period, remaining, reset] = line.split("\t").map(s => s.trim());
+    const model = /^Gemini Models$/i.test(group) ? "gemini" : /^Claude and GPT models$/i.test(group) ? "3p" : null;
+    const span = period === "Weekly Limit Remaining" ? "weekly" : period === "Five Hour Limit Remaining" ? "5h" : null;
+    if (!model || !span || !/^\d+(?:\.\d+)?%$/.test(remaining)) continue;
+    const left = Number.parseFloat(remaining);
+    if (left > 100 || (reset && !Number.isFinite(Date.parse(reset)))) continue;
+    windows.push({ id: model + "-" + span, used: 100 - left, resets: reset || null });
+  }
+  return windows.length ? { usage: { windows } } : { error: "Unrecognized Antigravity limits" };
+}
+
+const PROBES = { antigravity: probeAntigravity, claude: probeClaude, codex: probeCodex, copilot: probeCopilot, opencode: probeOpenCode };
 
 export async function runUsageProbe(args, env = process.env) {
   const provider = args[0];

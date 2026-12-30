@@ -3,7 +3,7 @@
 import { findNode, icon, inTime, ago, terminalIcon } from "../../../core/ui.js";
 import { SHARED } from "../../../core/protocol.js";
 import { pathLabel } from "../../../core/platform.js";
-import { Usage, PROVIDERS, ORDER, running, providerOf, machineOf, reportFor, entries, who, left, elapsed, paceDelta, urgency } from "../state/usage.js";
+import { Usage, PROVIDERS, ORDER, running, providerOf, machineOf, entries, who, left, elapsed, paceDelta, urgency } from "../state/usage.js";
 import { View, div, svg } from "gpui-kit";
 import { v_flex, h_flex } from "gpui-base";
 import { agents, terminals, panes, focused, machines, spaces, run, theme, shared, setShared, openOverlay, closeOverlay, props, home, layout, updates } from "herdr";
@@ -20,9 +20,7 @@ function subject(list, terms, active, ps) {
   if (!f) return { terminal: true, label: "Terminal", cwd: null };
   const pane = f.pane ? ps.find(p => p.pane === f.pane) : null;
   const address = pane?.terminal ?? f.terminal ?? f.agent;
-  const index = address ? terms.findIndex(t => t.address === address) : -1;
-  const terminal = terms[index], own = terminal && reportFor(terminal, index).entry;
-  if (own) return { entry: list.find(e => e.key === own.key) ?? own };
+  const terminal = address && terms.find(t => t.address === address);
   const agent = address && (active.find(a => a.address === address) ?? { ...terminal, address, program: pane?.program });
   const program = agent?.program ?? pane?.program;
   const cwd = pane?.cwd ?? f.cwd ?? terminal?.cwd ?? null;
@@ -230,7 +228,7 @@ export default class Quota extends View {
         ].filter(Boolean).join(" · ")))))
       .child(v_flex().id("usage-list").flex_1().min_h(0).px(6).pb(10).gap(2).overflow_y_scrollbar()
         .when(list.length === 0, el => el.child(div().p(10).text_size(12).text_color(t.dim)
-          .child("No usage yet. Claude Code and Antigravity report it through shepherd report in their status line; Codex, Copilot and OpenCode Go are queried via shepherd usage on the machine they run on.")))
+          .child("No usage yet. Shepherd checks quota on the machine running each agent.")))
         .children(this.sort === "urgent" || this.filter !== "all"
           ? rows.map(e => this.accountRow(t, e, now))
           : providerOrder.flatMap(p => [
@@ -301,7 +299,7 @@ export default class Quota extends View {
     const now = Date.now();
     if (props()?.machineMenu) return this.machineMenu(t);
     const terms = terminals(), active = agents(), ps = panes();
-    const list = entries(now, terms);
+    const list = entries(now);
     const all = props()?.all, focus = all ? null : subject(list, terms, active, ps);
     const wanted = new Set(all ? list.map(e => e.provider) : [focus.entry?.provider ?? focus.provider].filter(Boolean));
     this.icons = new Map();
@@ -330,7 +328,7 @@ export default class Quota extends View {
         .child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(focus.label || "Terminal"));
     const tooltip = focus.entry ? `Usage of every account${now - focus.entry.at > STALE_MS ? ` · stale data, updated ${ago(focus.entry.at, now)}` : ""}`
       : focus.provider ? (this.usage.errors.get(`${focus.machine}|${focus.provider}`)
-        || (PROVIDERS[focus.provider].fallback ? "Waiting for quota data" : `Waiting for quota data from ${PROVIDERS[focus.provider].app}'s status line`))
+        || "Waiting for quota data")
       : `No quota source · ${focus.label || "Terminal"}${focus.cwd ? ` · ${focus.cwd}` : ""}`;
     return v_flex()
       .id("foot").size_full().px(8).py(4).justify_end().bg(t.chrome).border_t(1).border_color(t.border).shadow_md()

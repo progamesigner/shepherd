@@ -1,6 +1,7 @@
 // Tier-1 harness hook adapters translating Claude, Antigravity, Codex, and OpenCode
 // native hook payloads into canonical protocol v2 events.
 
+import { hookLabels } from "./hook-session.mjs";
 import { emitEvents, readStdin } from "./emit.mjs";
 
 const DEFAULT_CAPS = { respond_attention: "pty_keys", send_prompt: "pty", cancel_turn: "pty" };
@@ -114,6 +115,8 @@ export function translateAntigravityHook(event, data = {}) {
 export function translateOpenCodeHook(event, data = {}) {
   const source = "opencode";
   switch (event) {
+    case "session.updated":
+      return Array.isArray(data?.events) ? data.events.map(e => ({ ...e, source })) : [];
     case "session.created":
     case "SessionStart":
       return sessionStarted(source);
@@ -169,7 +172,7 @@ export async function runHarnessHook(harness, args, env = process.env) {
 
   if (translate && event && env.HC_TERMINAL_ID) {
     const events = translate(event, data);
-    if (events.length) emitEvents(events, { env, terminalId: env.HC_TERMINAL_ID });
+    if (events.length || (harness === "opencode" && event === "session.updated")) emitEvents(events, { env, labels: hookLabels(harness, event, data, env) });
   }
 
   // Antigravity parses hook stdout strictly as protojson; always emit empty object.

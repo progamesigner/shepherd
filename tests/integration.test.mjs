@@ -97,9 +97,33 @@ test("cli-only install deploys unified shepherd CLI without legacy aliases and i
     }
 
     const help = execFileSync(cli, ["--help"], { encoding: "utf8" });
-    assert.match(help, /shepherd report/);
+    assert.doesNotMatch(help, /shepherd report/);
+    assert.ok(!fs.existsSync(path.join(binDir, ".shepherd", "cli", "report.mjs")));
     assert.match(help, /shepherd usage/);
     assert.match(help, /shepherd statusline codex/);
+
+    const log = path.join(target, "labels");
+    fs.writeFileSync(path.join(binDir, "hc"), '#!/bin/sh\nprintf "%s\\n" "$@" >> "$HOME/labels"\n', { mode: 0o755 });
+    const env = { ...process.env, PATH: binDir + ":" + process.env.PATH, HOME: target,
+      XDG_CACHE_HOME: target, HC_TERMINAL_ID: "t1", COPILOT_HOME: path.join(target, ".copilot") };
+    const file = path.join(target, "turn.jsonl");
+    fs.writeFileSync(file, '{"type":"turn_context","payload":{"model":"demo","effort":"high"}}\n');
+    const sessions = path.join(env.COPILOT_HOME, "session-state", "test");
+    fs.mkdirSync(sessions, { recursive: true });
+    fs.writeFileSync(path.join(sessions, "events.jsonl"), '{"type":"session.model_change","data":{"newModel":"demo"}}\n');
+    for (const [agent, event, payload] of [
+      ["claude", "Stop", { model: "demo" }],
+      ["codex", "Stop", { transcript_path: file }],
+      ["antigravity", "Stop", { modelName: "demo" }],
+      ["opencode", "session.updated", { session: { model_id: "demo" }, events: [{ type: "session.started" }] }],
+      ["copilot", "sessionStart", { sessionId: "test" }],
+    ]) {
+      execFileSync(cli, ["hook", agent, event], { env, input: JSON.stringify(payload) });
+    }
+    const labels = fs.readFileSync(log, "utf8");
+    assert.equal(labels.match(/^shepherd.session=.*"model":"demo"/gm)?.length, 5);
+    assert.equal(labels.match(/^shepherd.activity=/gm)?.length, 5);
+    assert.doesNotMatch(labels, /shepherd\.quota=/);
 
     assert.ok(fs.existsSync(path.join(target, ".copilot", "hooks", "shepherd-status.json")));
     assert.ok(fs.existsSync(path.join(target, ".config", "opencode", "plugins", "shepherd-session", "tui.js")));

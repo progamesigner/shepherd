@@ -4,7 +4,6 @@
 export const LABELS = {
   session: "shepherd.session",
   chatServer: "shepherd.chat-server",
-  quota: "shepherd.quota",
   activity: "shepherd.activity",
   handoff: "shepherd.handoff",
   snooze: "shepherd.snooze",
@@ -23,7 +22,8 @@ export const LABELS = {
 };
 
 export const SHARED = {
-  quotaStore: "shepherd.quota",
+  quotaStore: "shepherd.usage",
+  reviews: "shepherd.git.reviews",
   accounts: "shepherd.quota.accounts",
   quotaRefresh: "shepherd.quota.refresh",
   quotaStatus: "shepherd.quota.status",
@@ -39,7 +39,6 @@ export const SHARED = {
 // Backward-compatible flat key map used by external readers.
 export const keys = {
   session: LABELS.session,
-  quota: LABELS.quota,
   activity: LABELS.activity,
   handoff: LABELS.handoff,
   accounts: SHARED.accounts,
@@ -61,7 +60,6 @@ export function label(terminal, key) {
 }
 
 export const session = terminal => label(terminal, LABELS.session);
-export const quota = terminal => label(terminal, LABELS.quota);
 export const activity = terminal => label(terminal, LABELS.activity);
 export const handoff = terminal => label(terminal, LABELS.handoff);
 
@@ -82,6 +80,16 @@ export function accountFor(list, address) {
 export function events(shared) {
   const log = shared?.(SHARED.events);
   return Array.isArray(log) ? log : [];
+}
+
+export function checkoutKey(pane) {
+  const address = pane?.terminal;
+  return pane?.cwd ? JSON.stringify([address?.includes("/") ? address.split("/")[0] : null, pane.cwd]) : null;
+}
+
+export function reviewFor(reviews, pane) {
+  const entry = reviews?.[checkoutKey(pane)];
+  return entry && (!pane.branch || pane.branch === entry.branch) ? entry : null;
 }
 
 export const spaceGit = (shared, id) => shared?.(SHARED.spacesGit)?.[id] ?? null;

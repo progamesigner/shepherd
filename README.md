@@ -30,7 +30,7 @@ The last line of output is `Installed Shepherd`. Put `~/.local/bin` on your `PAT
 Then, in Herdr App:
 
 1. Select the **Shepherd** layout and open a space. The sidebar lists your machines, spaces and terminals.
-2. [Connect your coding agents](docs/integrations.md) (Claude Code, Antigravity, Copilot CLI, Codex, OpenCode). Until you do, rows show no model, context or quota.
+2. [Connect your coding agents](docs/integrations.md) (Claude Code, Antigravity, Copilot CLI, Codex, OpenCode). Configure hooks for session details and activity. Footers are optional. Shepherd checks quota separately on each agent machine.
 
 ## Everyday use
 

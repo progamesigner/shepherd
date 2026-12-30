@@ -34,9 +34,8 @@ export function badgeFor(terminal, git = null, spaceGit = null) {
     if (b) return b;
   }
 
-  const ci = label(terminal, LABELS.ci);
-  const session = label(terminal, LABELS.session);
-  const pr = session?.pr;
+  const ci = label(terminal, LABELS.ci) ?? git?.ci;
+  const pr = git?.pr;
   if (pr && (typeof pr.n === "number" || typeof pr.n === "string")) {
     const number = (pr.kind === "mr" ? "!" : "#") + pr.n;
     const ciState = text(ci?.state);

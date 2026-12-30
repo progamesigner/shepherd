@@ -1,7 +1,7 @@
 // Workspace sidebar list: spaces, agents, plain terminals, sub-agent trees, snooze, and drag reordering.
 
 import { findNode, icon } from "../../../core/ui.js";
-import { LABELS, SHARED, oneLine, snooze as snoozeOf, activity as readActivity } from "../../../core/protocol.js";
+import { checkoutKey, LABELS, SHARED, oneLine, snooze as snoozeOf, activity as readActivity } from "../../../core/protocol.js";
 import { summarizeActivity } from "../../../core/activity.js";
 import { folder, openWithHost } from "../../../core/platform.js";
 import { stripGlyph, tabLabel, terminalTitle, paneLabel } from "../../../core/naming.js";
@@ -457,7 +457,10 @@ export default class Agents extends View {
       if (pane.terminal) paneCount.set(pane.tab, (paneCount.get(pane.tab) ?? 0) + 1);
     }
     const multi = new Set([...paneCount].filter(([, n]) => n > 1).map(([tab]) => tab));
-    const gitFor = p => p?.cwd && this.sp.git[JSON.stringify([p.terminal?.includes("/") ? p.terminal.split("/")[0] : null, p.cwd])];
+    const gitFor = p => {
+      const git = this.sp.git[checkoutKey(p)];
+      return p?.branch && p.branch !== git?.branch ? null : git;
+    };
     const focus = focused();
     const ctx = { terminalByAddress, tabByID, spaceOfTab, gitFor, multi, focusedPane: focus?.pane ?? null };
     this.avatarFill = assignColors(allSpaces);

@@ -88,12 +88,8 @@ test("badges prioritize custom, issue, PR+CI, preview, diff, and worktree safely
   assert.equal(explicit.text.length, 24);
   assert.equal(explicit.url, null);
 
-  const prCi = badgeFor({
-    labels: {
-      "shepherd.session": JSON.stringify({ pr: { n: 42, state: "approved", url: "https://example.com/pr/42" } }),
-      "shepherd.ci": JSON.stringify({ state: "passed" }),
-    },
-  });
+  const prCi = badgeFor({ labels: { "shepherd.ci": JSON.stringify({ state: "passed" }) } },
+    { pr: { n: 42, state: "approved", url: "https://example.com/pr/42" } });
   assert.equal(prCi.text, "#42 ✓");
   assert.equal(prCi.color, "done");
 

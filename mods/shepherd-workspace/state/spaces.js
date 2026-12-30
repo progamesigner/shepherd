@@ -1,7 +1,7 @@
 // Space Git scheduling, worktree nesting, machine reconnects, and stable space colors.
 
-import { checkout } from "../../../core/git.js";
-import { SHARED } from "../../../core/protocol.js";
+import { checkout, review } from "../../../core/git.js";
+import { SHARED, checkoutKey } from "../../../core/protocol.js";
 import { div, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { spaces, machines, panes, hc, exec, shared, setShared, watchFolder, window } from "herdr";
@@ -26,6 +26,7 @@ function locations(sp, ps, previous, visit) {
 }
 
 const FALLBACK = 60000;
+const REVIEW_MS = 5 * 60000;
 export const MARK = { ansi6: "#22a99a", ansi3: "#e3814f", ansi4: "#5b8def", ansi5: "#8b7cf6", ansi2: "#3fae6a", ansi1: "#d9649a" };
 const PALETTE = ["ansi6", "ansi3", "ansi4", "ansi5", "ansi2", "ansi1"];
 
@@ -52,6 +53,8 @@ export function assignColors(sp) {
 export class SpaceState {
   constructor(cx) {
     this.git = {};
+    this.reviews = new Map();
+    this.paths = new Set();
     this.checked = {};
     this.unsure = new Set();
     this.pending = new Set();
@@ -80,10 +83,15 @@ export class SpaceState {
   }
 
   due(now, sp, ps) {
-    const due = new Set(), finished = new Set(), busy = Object.create(null);
+    const due = new Set(), finished = new Set(), busy = Object.create(null), paths = new Set();
     const at = locations(sp, ps, this.at, (p, id) => {
+      const key = checkoutKey(p);
+      if (key) paths.add(key);
       busy[p.pane] = p.status === "working" || !(p.program?.shell || p.program?.agent);
-      if (this.busy[p.pane] && !busy[p.pane]) finished.add(id);
+      if (this.busy[p.pane] && !busy[p.pane]) {
+        finished.add(id);
+        if (key) due.add(key);
+      }
     });
     const reconnected = new Set();
     for (const m of machines()) {
@@ -93,12 +101,17 @@ export class SpaceState {
     }
     const active = window()?.active;
     for (const s of sp) {
-      const k = at.get(s.id)?.key, machine = s.machine ?? null;
+      const k = at.get(s.id)?.key;
       if (!k) continue;
-      if (!(k in this.git) || (this.at.has(s.id) && this.at.get(s.id).key !== k) || reconnected.has(machine)
-        || (active && !this.foldedMachines.has(machine) && (this.git[k] || this.unsure.has(k))
-          && now - (this.checked[k] ?? 0) > FALLBACK)) due.add(k);
+      paths.add(k);
     }
+    for (const key of paths) {
+      const [on] = JSON.parse(key);
+      if (!this.paths.has(key) || reconnected.has(on) ||
+          (active && !this.foldedMachines.has(on) && (this.git[key] || this.unsure.has(key))
+            && now - (this.checked[key] ?? 0) > FALLBACK)) due.add(key);
+    }
+    this.paths = paths;
     if (finished.size) {
       const keys = new Set([...at.values()].map(place => place.key));
       for (const id of finished) if (at.has(id)) this.sameRepo(at.get(id).key, keys).forEach(k => due.add(k));
@@ -202,10 +215,24 @@ export class SpaceState {
       if (retry) this.unsure.add(key);
       this.git[key] = info;
       if (!on && info) this.watch(repo, cx);
+      if (info?.branch && info.branch !== "(detached)") this.refreshReview(info, { on, cwd }, cx);
     } catch {
-      this.git[key] ??= null;
+      this.git[key] = null;
       this.unsure.add(key);
     }
+  }
+
+  refreshReview(info, location, cx) {
+    const key = JSON.stringify([info.repo, info.branch]);
+    const previous = this.reviews.get(key);
+    if (previous && Date.now() < previous.expires) return;
+    const entry = { expires: Date.now() + REVIEW_MS, value: null };
+    this.reviews.set(key, entry);
+    cx.spawn(async cx => {
+      entry.value = await review(exec, location, info.branch);
+      this.share();
+      cx.notify();
+    });
   }
 
   share() {
@@ -214,6 +241,17 @@ export class SpaceState {
       const g = this.git[at.get(s.id)?.key];
       if (g) out[s.id] = { branch: g.branch, ahead: g.ahead, behind: g.behind, dirty: g.dirty };
     }
+    const reviews = {};
+    for (const key of this.paths) {
+      const g = this.git[key];
+      if (!g) continue;
+      const entry = this.reviews.get(JSON.stringify([g.repo, g.branch]));
+      const value = entry && Date.now() < entry.expires ? entry.value : null;
+      g.pr = value?.pr;
+      g.ci = value?.ci;
+      if (value) reviews[key] = { branch: g.branch, ...value };
+    }
+    if (JSON.stringify(reviews) !== JSON.stringify(shared(SHARED.reviews))) setShared(SHARED.reviews, reviews);
     const text = JSON.stringify(out);
     if (text !== JSON.stringify(shared(SHARED.spacesGit) ?? {})) setShared(SHARED.spacesGit, out);
   }

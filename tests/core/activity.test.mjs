@@ -93,7 +93,7 @@ test("Maestro consumer detects lease conflicts, extracts passive evidence, and f
     { type: "turn.started", at: 100 },
     { type: "tool.started", id: "1", name: "Edit", input: { file_path: "core/protocol.js" }, at: 110 },
     { type: "tool.completed", id: "1", name: "Edit", ok: true, at: 120 },
-    { type: "tool.started", id: "2", name: "Edit", input: { file_path: "cli/report.mjs" }, at: 130 },
+    { type: "tool.started", id: "2", name: "Edit", input: { file_path: "cli/hooks.mjs" }, at: 130 },
     { type: "tool.completed", id: "2", name: "Edit", ok: true, at: 140 },
     { type: "check.reported", name: "node --test", ok: false, summary: "1 failed", at: 150 },
     { type: "check.reported", name: "node --test", ok: false, summary: "1 failed", at: 160 },
@@ -101,15 +101,15 @@ test("Maestro consumer detects lease conflicts, extracts passive evidence, and f
   ];
 
   const state = reduceAll(events);
-  // Real-time lease check catches cli/report.mjs outside leased core/protocol.js.
-  assert.deepEqual(detectLeaseConflict(state, ["core/protocol.js"]), ["cli/report.mjs"]);
+  // Real-time lease check catches cli/hooks.mjs outside leased core/protocol.js.
+  assert.deepEqual(detectLeaseConflict(state, ["core/protocol.js"]), ["cli/hooks.mjs"]);
   // Failure streak surfaces stuck loop to Maestro hub.
   assert.equal(state.streak, 3);
   // Passive evidence requires zero manual baton task done payload from the agent.
   const evidence = extractEvidence(events);
   assert.equal(evidence.turns, 1);
   assert.equal(evidence.toolCount, 2);
-  assert.deepEqual(evidence.files, ["core/protocol.js", "cli/report.mjs"]);
+  assert.deepEqual(evidence.files, ["core/protocol.js", "cli/hooks.mjs"]);
   assert.equal(evidence.failedChecks, 3);
 });
 

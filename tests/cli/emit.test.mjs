@@ -307,3 +307,151 @@ test("rolling NDJSON log trims above threshold while keeping seq monotonic", () 
     h.cleanup();
   }
 });
+
+test("hooks publish session and activity together without a footer", t => {
+  const h = makeHarness();
+  t.after(h.cleanup);
+  const file = path.join(h.dir, "session.jsonl");
+  const write = (...rows) => fs.writeFileSync(file, rows.map(r => JSON.stringify(r)).join("\n") + "\n");
+  const hook = (agent, data, event = "Stop") => {
+    const count = h.readHcCalls().length;
+    const result = h.run(["hook", agent, event], JSON.stringify(data));
+    assert.equal(result, agent === "antigravity" ? "{}\n" : "");
+    const calls = h.readHcCalls();
+    assert.equal(calls.length, count + 1);
+    const args = calls.at(-1);
+    assert.ok(args.some(a => a.startsWith("shepherd.activity=")));
+    const label = args.find(a => a.startsWith("shepherd.session="));
+    return label && JSON.parse(label.slice("shepherd.session=".length) || "null");
+  };
+
+  const codex = { transcript_path: file, session_id: "first" };
+  write({ type: "turn_context", payload: { model: "gpt-test", effort: "high" } });
+  const tokens = JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: {
+    model_context_window: 258400, last_token_usage: { total_tokens: 70547 },
+    total_token_usage: { input_tokens: 100, cached_input_tokens: 98 },
+  } } });
+  fs.appendFileSync(file, tokens.slice(0, 30));
+  assert.equal(hook("codex", codex, "SessionStart").model, "gpt-test");
+  fs.appendFileSync(file, tokens.slice(30) + "\n");
+  const c = hook("codex", codex);
+  assert.deepEqual([c.effort, c.tokens, c.size, c.ctx, c.cache], ["high", 70547, 258400, 24, 98]);
+  assert.equal(hook("codex", { ...codex, agent_id: "child" }), undefined);
+  write({ type: "turn_context", payload: { model: "new" } });
+  assert.equal(hook("codex", codex).tokens, null);
+  assert.equal(hook("codex", { session_id: "next" }, "SessionStart"), null);
+
+  write({ type: "assistant", effort: "max", message: { model: "claude-test", usage: {
+    input_tokens: 10, cache_read_input_tokens: 80, cache_creation_input_tokens: 10, output_tokens: 4,
+  } } });
+  const claude = hook("claude", { transcript_path: file, context_window: { context_window_size: 1000 } });
+  assert.deepEqual([claude.model, claude.effort, claude.tokens, claude.ctx, claude.cache],
+    ["claude-test", "max", 100, 10, 80]);
+  const dir = path.join(h.dir, ".copilot", "session-state", "demo");
+  h.env.COPILOT_HOME = path.join(h.dir, ".copilot");
+  fs.mkdirSync(dir, { recursive: true });
+  write({ type: "session.usage_record", data: { usage: { model: "copilot-test", reasoningEffort: "low",
+    inputTokens: 60, cacheReadTokens: 30, maxPromptTokens: 200 } } });
+  fs.copyFileSync(file, path.join(dir, "events.jsonl"));
+  const copilot = hook("copilot", { sessionId: "demo" }, "agentStop");
+  assert.deepEqual([copilot.model, copilot.effort, copilot.ctx, copilot.cache], ["copilot-test", "low", 30, 50]);
+
+  write({ type: "PLANNER_RESPONSE", model: "gemini-test-high", input_tokens: 80, cache_read_tokens: 20 });
+  const agy = hook("antigravity", { transcriptPath: file, conversationId: "demo" });
+  assert.deepEqual([agy.model, agy.effort, agy.tokens, agy.ctx, agy.cache], ["gemini-test", "high", 100, null, 20]);
+});
+
+test("footer commands never spawn a reporter inside Herdr", t => {
+  const h = makeHarness();
+  t.after(h.cleanup);
+  const preload = path.join(h.dir, "spawn.cjs");
+  fs.writeFileSync(preload, `require("node:child_process").spawn = () => process.exit(91);`);
+  h.env.NODE_OPTIONS = "--require=" + preload;
+  const model = { display_name: "demo" };
+  for (const mode of ["auto", "silent", "compact", "full", "cache"]) {
+    for (const agent of ["claude", "copilot", "antigravity"]) {
+      if (mode === "cache" && agent !== "claude") continue;
+      const out = h.run(["statusline", agent, "--mode", mode], JSON.stringify({ model }));
+      if (mode === "silent" || (mode === "auto" && agent !== "claude")) assert.equal(out, "");
+      else assert.match(out, /demo|Cache/);
+    }
+    if (mode === "cache") continue;
+    const response = h.run(["statusline", "codex", "--mode", mode], JSON.stringify({
+      id: 1, method: "resources/read", params: { uri: "ui://shepherd-statusline/footer",
+        _meta: { "com.openai/codex-statusline-state": { thread: { model } } } },
+    }));
+    const row = JSON.parse(JSON.parse(response).result.contents[0].text);
+    assert.equal(row.children.length === 0, mode === "silent" || mode === "auto");
+  }
+  assert.deepEqual(h.readHcCalls(), []);
+});
+
+test("Antigravity quota comes from the CLI without a running footer", async t => {
+  const h = makeHarness();
+  t.after(h.cleanup);
+  const { PARSE } = await import("../../core/providers.js");
+  const reply = { status: "SUCCESS", response: "Gemini Models\t Weekly Limit Remaining\t 42%\t 2027-01-01T00:00:00Z\n Claude and GPT models\t Five Hour Limit Remaining\t 100%\t\n" };
+  fs.writeFileSync(path.join(h.dir, "agy"), `#!/bin/sh\n[ "$*" = "usage --json" ] || exit 1\nprintf '%s' '${JSON.stringify(reply)}'\n`, { mode: 0o755 });
+  const result = JSON.parse(h.run(["usage", "antigravity"]));
+  assert.ok(result.usage);
+  assert.deepEqual(PARSE.antigravity(result.usage).map(w => [w.id, w.used, w.resets]),
+    [["gemini-weekly", 58, Date.parse("2027-01-01T00:00:00Z")], ["3p-5h", 0, null]]);
+  reply.response = "Gemini Models\t Weekly Limit Remaining\t 120%\t bad timestamp";
+  fs.writeFileSync(path.join(h.dir, "agy"), `#!/bin/sh\nprintf '%s' '${JSON.stringify(reply)}'\n`);
+  assert.match(JSON.parse(h.run(["usage", "antigravity"])).error, /Unrecognized/);
+});
+
+test("Antigravity prefers precise quota buckets to the rounded display table", async t => {
+  const h = makeHarness();
+  t.after(h.cleanup);
+  const { PARSE } = await import("../../core/providers.js");
+  const groups = [
+    { name: "Gemini Models", buckets: [
+      { id: "gemini-weekly", window: "weekly", remaining_fraction: 0.5492262244224548, reset_time: "2027-01-02T22:00:10Z" },
+      { id: "gemini-5h", window: "5h", remaining_fraction: 0.9434542059898376, reset_time: "2026-12-29T22:22:50Z" },
+    ] },
+    { name: "Claude and GPT models", buckets: [
+      { id: "3p-weekly", window: "weekly", remaining_fraction: 1 },
+      { id: "3p-5h", window: "5h", remaining_fraction: 1 },
+    ] },
+  ];
+  const reply = { status: "SUCCESS", command: { name: "usage", data: { groups } },
+    response: "Gemini Models\tWeekly Limit Remaining\t55%\t2027-01-02T22:00:10Z\nGemini Models\tFive Hour Limit Remaining\t94%\t2026-12-29T22:22:50Z\nClaude and GPT models\tWeekly Limit Remaining\t100%\t\nClaude and GPT models\tFive Hour Limit Remaining\t100%\t\n" };
+  const run = () => {
+    fs.writeFileSync(path.join(h.dir, "agy"), `#!/bin/sh\nprintf '%s' '${JSON.stringify(reply)}'\n`, { mode: 0o755 });
+    return JSON.parse(h.run(["usage", "antigravity"]));
+  };
+  const { usage } = run();
+  assert.deepEqual(PARSE.antigravity(usage).map(w => [w.id, w.used, w.resets]), [
+    ["gemini-5h", 5.7, Date.parse("2026-12-29T22:22:50Z")],
+    ["gemini-weekly", 45.1, Date.parse("2027-01-02T22:00:10Z")],
+    ["3p-5h", 0, null], ["3p-weekly", 0, null],
+  ]);
+  delete reply.response;
+  assert.deepEqual(run().usage, usage);
+  groups[0].buckets[0].remaining_fraction = 0;
+  groups[0].buckets[1].remaining_fraction = 1.2;
+  groups[1].buckets = [];
+  assert.deepEqual(PARSE.antigravity(run().usage).map(w => w.used), [100]);
+  reply.status = "ERROR";
+  assert.ok(run().error);
+});
+
+test("OpenCode updates session and activity together without replaying activity on a usage change", t => {
+  const h = makeHarness();
+  t.after(h.cleanup);
+  const session = { model: "demo", model_id: "demo-id", tokens: 100, size: 1000, thinking: true, cache: 50 };
+  const send = (session, events) => h.run(["hook", "opencode", "session.updated"], JSON.stringify({ session, events }));
+  send(session, [{ type: "session.started" }, { type: "turn.started" }]);
+  assert.equal(h.readHcCalls().length, 1);
+  assert.equal(h.lastActivityLabel().phase, "working");
+  const first = h.readHcCalls()[0];
+  assert.ok(first.some(arg => arg.startsWith("shepherd.session=") && arg.includes('"ctx":10')));
+  send({ ...session, tokens: 200 }, []);
+  const second = h.readHcCalls()[1];
+  assert.equal(second.length, 3);
+  assert.match(second[2], /^shepherd.session=.*"ctx":20/);
+  assert.equal(h.run(["event", "list"]).trim().split("\n").length, 2);
+  send(null, []);
+  assert.deepEqual(h.readHcCalls()[2], ["label", "t42", "shepherd.session="]);
+});
