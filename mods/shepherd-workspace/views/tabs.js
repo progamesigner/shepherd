@@ -22,7 +22,7 @@ const maestroInstalled = () => installed({ mod: "maestro" }, host, fs.exists);
 function loneHeader(pane, term) {
   const address = pane.terminal;
   const name = paneHeaderName(pane, term);
-  return { ...header(pane, term), name, id: address?.split("/").pop() ?? "" };
+  return { ...header(pane, term), name, address, id: address?.split("/").pop() ?? "" };
 }
 
 function gitChip(t, pane, term, compact) {
@@ -361,6 +361,8 @@ export default class Tabs extends View {
     const zoom = settings().zoom;
     const compact = (this.rowWidth ?? 900) / zoom < 830;
     const git = contextPane && gitChip(t, contextPane, term, compact);
+    const act = lone?.activity;
+    const redundant = tab?.status === "working" && act?.phase === "working" && !act.tool && (act.streak ?? 0) < 2;
     const lights = w?.platform === "macos" && !w.fullscreen && root?.traffic_lights
       ? (root.traffic_lights[0] + 64) / zoom - (sidebar?.hidden ? 0 : sidebar?.size?.px ?? 0) : 0;
     const stop = (_e, cx) => cx.stop_propagation();
@@ -429,7 +431,7 @@ export default class Tabs extends View {
       .child(picker())
       .when(Boolean(git), el => el.child(git))
       .children(links(t, term))
-      .when(Boolean(lone?.activity && lone.activity.phase !== "idle"), el => el.child(activityChip(t, lone.activity)))
+      .when(Boolean(act && act.phase !== "idle" && !redundant), el => el.child(activityChip(t, act)))
       .child(h_flex().flex_1().min_w(0).justify_center().text_size(11.5).text_color(t.dim)
         .when(Boolean(contextPane?.cwd) && !compact, el => el.child(div().id("tab-cwd").min_w(0).truncate()
           .tooltip(contextPane.cwd).child(this.cwdLabel(contextPane.cwd, space?.machine, cx)))))

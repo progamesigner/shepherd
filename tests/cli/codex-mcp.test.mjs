@@ -41,8 +41,9 @@ test("Codex MCP serves initialize, tools/list, resources/list, and resources/rea
   const fullRow = JSON.parse(fullRead.result.contents[0].text);
   const fullText = fullRow.children.map(c => c.children[0]).join(" ");
   assert.match(fullText, /GPT-5 high/);
-  assert.match(fullText, /5h 10% · –/);
-  assert.match(fullText, /weekly 30% · –/);
+  assert.match(fullText, /Context 42% used/);
+  assert.match(fullText, /5h 90% left/);
+  assert.match(fullText, /weekly 70% left/);
 
   const [compactRead] = callMcp(["--mode", "compact"], [reqs[2]]);
   const compactRow = JSON.parse(compactRead.result.contents[0].text);

@@ -35,11 +35,17 @@ The toolbar follows the focused pane or the terminal shown in Chat. Each pane ca
 
 Hover over Git to see staged, unstaged, untracked and conflicted files. A file can have both staged and unstaged edits. When available, the card shows the request title, review decision, merge status, GitHub check totals and reading ages. GitHub checks marked skipped or neutral count as passing. GitLab reports the pipeline status.
 
+A spinner shows that the agent is working. The toolbar and pane header keep tool summaries and alerts beside it.
+
 A single pane uses the toolbar by default. Enable **Single pane header** for separate pane controls. Split panes show their folders, branches and any custom names. Right-click a sidebar row to rename a pane or copy its address.
 
-The toolbar or pane header shows **quota left** for up to two windows. Yellow means 20–50% remains and red means less than 20%. Readings older than 30 minutes are stale. Click the sidebar quota to see [all accounts](integrations.md#quota-probes-shepherd-usage).
+The toolbar or pane header shows **quota left** for up to two windows. The bar and number use the theme accent above 50%, yellow at 20–50% and red below 20%. Stale readings turn gray after 30 minutes. Click the sidebar quota to see [all accounts](integrations.md#quota-probes-shepherd-usage).
 
-Hover over the quota or info icon for reset times, terminal ID, model, effort, speed, cache hits and **context used**. At 80% the header also warns about context. Codex excludes a 12,000-token baseline from its percentage, so it can differ from the raw token ratio. The age beside each reading comes from its source. A dash means the time is unknown.
+Hover over the quota or info icon for reset times, model, effort, speed, cache hits and **context used**. Click the terminal ID on the card to copy the full address, including the remote machine name.
+
+The tick on each quota bar in the card and account list marks the fraction of time left until reset. Hover over a window in the account list to compare usage with elapsed time. The list warns when consumption exceeds the elapsed share by more than 10 percentage points. The card estimates time to exhaustion only when recent readings span at least ten minutes, usage has increased by at least two percentage points and the estimate falls before reset.
+
+The card shows free tokens when the agent reports both the token count and the window size. A separate **Compact** row appears only with an explicit token threshold. At 80% the header also warns about context. Codex excludes a 12,000-token baseline from its percentage, so it can differ from the raw token ratio. The age beside each reading comes from its source. A dash means the time is unknown.
 
 ## Switch between terminal and chat
 

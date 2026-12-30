@@ -155,3 +155,11 @@ test("hooks keep mode fields and leave PR data to Git", t => {
   assert.equal(result.thinking, true);
   assert.ok(!Object.hasOwn(result, "pr"));
 });
+
+test("only forward an explicit compaction limit within the current window", t => {
+  const { append, session } = fixture(t);
+  append({ type: "assistant", message: { model: "demo", usage: { input_tokens: 40 } } });
+  const read = limit => session("claude", { context_window: { context_window_size: 200, compact_at: limit } });
+  assert.equal(read(160).compact_at, 160);
+  for (const limit of [0, -1, 250, "160", undefined]) assert.equal(read(limit).compact_at, undefined);
+});

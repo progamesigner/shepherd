@@ -61,7 +61,7 @@ args = ["statusline", "codex"]
 env_vars = ["HC_TERMINAL_ID"]
 ```
 
-Add `"--mode", "auto"` to `args` to hide the footer inside `herdr-core` and show a compact footer outside it. `silent` and `compact` skip Git queries. The default is `full`.
+Add `"--mode", "auto"` to `args` to hide the footer inside `herdr-core` and show a compact footer outside it. `silent` and `compact` skip Git queries. The default is `full`. It shows context used and the quota left for each reported window.
 
 ### Activity hooks (Protocol v2)
 

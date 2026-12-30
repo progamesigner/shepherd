@@ -62,7 +62,7 @@ export default class Pane extends View {
     const pic = icon(p.program, 14, p.focused ? t.foreground : t.dim);
     const st = p.status;
     const pane = p.pane;
-    const details = { ...header(p, term), name, id };
+    const details = { ...header(p, term), name, id, address: p.terminal };
     const act = details.activity;
     const actText = act && act.phase !== "idle" ? summarizeActivity(act) : null;
     const count = panes().filter(other => other.tab === p.tab).length;
@@ -85,7 +85,7 @@ export default class Pane extends View {
         .child(`Zoomed · ${count} panes`)))
       .child(div().flex_1().truncate().text_color(t.dim).child(split ? [folder(p.cwd), p.branch].filter(Boolean).join(" · ") : ""))
       .when(Boolean(p.terminal), el => el.child(usageCard(t, `ph-ctx-${pane}`, details)))
-      .when(Boolean(actText), el => el.child(div().flex_none().truncate().max_w(220).text_size(11.5)
+      .when(Boolean(actText && !(st === "working" && actText === "working")), el => el.child(div().flex_none().truncate().max_w(220).text_size(11.5)
         .text_color(act.phase === "blocked" ? t.blocked : act.phase === "error" ? t.ansi1 : t.muted)
         .tooltip(actText).child(actText)))
       .when(st === "working", el => el.child(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(t.working).spin(900)))

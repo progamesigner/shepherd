@@ -62,9 +62,9 @@ function isFast(model) {
   return `${model?.service_tier || ""} ${model?.service_tier_display_name || ""}`.toLowerCase().includes("fast");
 }
 
-function pctUsed(window) {
+function pctLeft(window) {
   const used = window?.used_percent;
-  return typeof used === "number" && Number.isFinite(used) ? Math.max(0, Math.min(100, Math.round(used))) : null;
+  return typeof used === "number" && Number.isFinite(used) ? Math.max(0, Math.min(100, Math.round(100 - used))) : null;
 }
 
 function windowLength(window) {
@@ -98,14 +98,14 @@ export function renderFooter(state, mode = "full", env = process.env) {
     const tier = model.service_tier_display_name || (isFast(model) ? "Fast" : null);
     if (tier) push(`${isFast(model) ? "⚡ " : ""}${tier}`, "status-mode");
     if (name) push(name, "status-model");
-    if (typeof used === "number" && Number.isFinite(used)) push(`${Math.round(used)}% · –`, "status-usage");
+    if (typeof used === "number" && Number.isFinite(used)) push(`Context ${Math.round(used)}% used · –`, "status-usage");
     const limits = state?.account?.rate_limits ?? [];
     const codex = limits.find(r => r?.limit_id === "codex") ?? limits[0] ?? null;
     const windows = [codex?.primary_limit, codex?.secondary_limit].filter(Boolean)
       .sort((a, b) => (a.window_minutes ?? 0) - (b.window_minutes ?? 0));
     for (const w of windows) {
-      const n = pctUsed(w), label = windowLength(w);
-      if (n !== null && label) push(`${label} ${n}% · –`, "status-limit");
+      const n = pctLeft(w), label = windowLength(w);
+      if (n !== null && label) push(`${label} ${n}% left · –`, "status-limit");
     }
   } else if (effective === "compact") {
     const parts = [];

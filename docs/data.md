@@ -40,6 +40,8 @@ Terminal labels travel with each terminal through `herdr-core`. `label(terminal,
 }
 ```
 
+Session writers can set `compact_at` to a positive integer token threshold within `size`. Transcript hooks forward `context_window.compact_at` when supplied. Omit it when the threshold is unknown. Shepherd never infers it from a rounded percentage.
+
 `ctx_at` is the context source record's epoch-millisecond timestamp, or null when unavailable. Older CLI versions omit it. The `fast` and `thinking` flags are true when the harness explicitly enables the mode or, without a switch, when the latest response shows it. False can also mean the harness omitted the signal. The hook session cache and terminal label contain no reasoning text. See [agent setup](integrations.md#activity-hooks-protocol-v2) for source limits.
 
 ## Account quota

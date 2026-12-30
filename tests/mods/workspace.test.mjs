@@ -119,7 +119,7 @@ test("context and quota cards display context used, quota left and reading times
   assert.match(shown, /1m/);
 });
 
-test("context details avoid inferred free tokens and quota forecasts", async () => {
+test("context uses raw counts and only explicit compaction thresholds", async () => {
   const { contextCard } = await import("../../core/card.js");
   const now = Date.parse("2026-12-30T02:00:00Z");
   const start = labels.length;
@@ -128,7 +128,14 @@ test("context details avoid inferred free tokens and quota forecasts", async () 
   contextCard(theme(), "demo", "t1", { ctx: 40, tokens: 80000, size: 200000, ctx_at: now - 120000 }, account, now);
   contextCard(theme(), "demo", "t1", { ctx: 50, tokens: 80000, size: 200000, ctx_at: now - 120000 }, account, now);
   const shown = labels.slice(start).map(String).join(" ");
-  assert.doesNotMatch(shown, /\bFree\b|60%|to go|at this pace|out in/);
+  assert.match(shown, /120k free/);
+  assert.doesNotMatch(shown, /Compact/);
+  assert.match(shown, /out in 20m/);
+  const next = labels.length;
+  contextCard(theme(), "demo", "t1", { tokens: 80000, size: 200000, ctx: 40, compact_at: 160000 },
+    { ...account, at: now - 31 * 60000 }, now);
+  assert.match(labels.slice(next).join(" "), /Compact.*160k.*80k to go/);
+  assert.doesNotMatch(labels.slice(next).join(" "), /out in/);
   assert.match(shown, /↻ 1h 0m/);
 });
 
@@ -147,15 +154,15 @@ test("Fast is visible without an effort value in the pane and hover card", async
   assert.match(shown, /Fast/);
 });
 
-test("quota dialog does not display a textual exhaustion forecast", () => {
+test("quota dialog warns about fast consumption before the low limit", () => {
   currentProps = { view: "quota", all: true };
   const view = new ShepherdWorkspace();
   view.init(currentProps, cx);
   view.impl.icons = new Map();
   const now = Date.now(), start = labels.length;
   view.impl.usageWindow(theme(), [{ key: "a", provider: "claude", at: now, machines: [],
-    windows: [{ label: "5h", used: 95, resets: now + 14400000, span: 18000000 }] }], now);
-  assert.doesNotMatch(labels.slice(start).map(String).join(" "), /May run out early/);
+    windows: [{ label: "5h", used: 40, resets: now + 14400000, span: 18000000 }] }], now);
+  assert.match(labels.slice(start).map(String).join(" "), /May run out early/);
 });
 
 test("quota sidebar and details display remaining values without changing the shared feed", () => {
@@ -740,4 +747,31 @@ test("sidebar menu keeps address and rename actions without the badge editor", (
   assert.ok(labels.slice(start).includes("Copy address"));
   assert.ok(labels.slice(start).includes("Rename"));
   assert.doesNotMatch(labels.slice(start).join(" "), /badge/i);
+});
+
+test("quota colors and card copy use the full remote address", async () => {
+  const { usageCard, leftColor } = await import("../../core/card.js");
+  const t = theme();
+  assert.deepEqual([51, 50, 20, 19, null].map(n => leftColor(t, n)), [t.accent, t.ansi3, t.ansi3, t.ansi1, t.dim]);
+  usageCard(t, "test-quota", { name: "Test", id: "t1", address: "remote/t1" });
+  let copied;
+  clicks.get("test-quota-copy")({}, { stop_propagation() {}, write_to_clipboard(value) { copied = value; } });
+  assert.equal(copied, "remote/t1");
+});
+
+test("the toolbar spinner replaces generic working text but preserves tool summaries", () => {
+  currentProps = { view: "tabs" };
+  currentSpaces = [{ id: "s", active: true, tabs: [{ id: "tab", active: true, status: "working" }] }];
+  currentPanes = [{ pane: "p", tab: "tab", terminal: "t", focused: true, program: { agent: true } }];
+  const tabs = new ShepherdWorkspace();
+  tabs.init(currentProps, cx);
+  const render = tool => {
+    currentTerminals = [{ address: "t", labels: { "shepherd.activity": JSON.stringify({ v: 2, phase: "working", tool }) } }];
+    nodes.clear();
+    tabs.render(cx);
+    assert.ok(nodes.get("active-tab-picker").children.some(n => n.calls.includes("spin")));
+    return nodes.has("tab-activity");
+  };
+  assert.equal(render(null), false);
+  assert.equal(render({ kind: "edit", summary: "README.md" }), true);
 });

@@ -162,12 +162,14 @@ export function hookLabels(source, event, data, env) {
   if (!s.model && s.tokens == null) {
     return event === "SessionStart" ? [`${LABELS.session}=`] : [];
   }
+  const compact = count(data.context_window?.compact_at);
   const suffix = source === "antigravity" && s.model?.match(/^(.+)-(low|medium|high|xhigh|max)$/);
   const session = {
     v: 1, model: suffix?.[1] ?? s.model ?? null, model_id: s.model ?? null,
     effort: s.effort ?? suffix?.[2] ?? null,
     fast: typeof data.fast_mode === "boolean" ? data.fast_mode : fast,
     thinking: typeof data.thinking?.enabled === "boolean" ? data.thinking.enabled : s.thinking === true,
+    ...(compact && compact <= size ? { compact_at: compact } : {}),
     tokens: s.tokens ?? null, size, ctx: contextPercent(source, s.tokens, size), ctx_at: s.ctx_at ?? null, cache: s.cache ?? null,
   };
   return [`${LABELS.session}=${JSON.stringify(session)}`];
