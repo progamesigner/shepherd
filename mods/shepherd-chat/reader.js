@@ -141,8 +141,12 @@ const COPILOT = wrap(String.raw`
     elif $t == "tool.execution_complete" then
       {k: "result", id: "\($d.toolCallId)-r", of: $d.toolCallId, err: ($d.success == false),
         text: (($d.result.content // $d.result.detailedContent // $d.error.message // $d.error // "") | text | clip(4000)), images: []}
-    elif $t == "session.usage_record" then
-      $d.usage as $u | {k: "usage", ctx: pct($u.inputTokens; $u.maxPromptTokens), cache: pct($u.cacheReadTokens; $u.inputTokens), ts: ($ts // null)},
+    elif $t == "session.usage_record" and $d.usage and (.agentId or .parentAgentId | not) then
+      $d.usage as $u | {k: "usage", ts: ($ts // null),
+        ctx: (if ($u.inputTokens | type) == "number" and $u.inputTokens >= 0 and ($u.maxPromptTokens // 0) > 0
+          then ([100, pct($u.inputTokens; $u.maxPromptTokens)] | min) else null end),
+        cache: (if ($u.cacheReadTokens | type) == "number" and $u.cacheReadTokens >= 0 and $u.cacheReadTokens <= $u.inputTokens
+          then pct($u.cacheReadTokens; $u.inputTokens) else null end)},
       {k: "settings", model: ($u.modelDisplayName // $u.model)}
     elif $t == "session.mode_changed" then {k: "settings", mode: ($d.newMode // $d.mode // $d.agentMode)}
     elif $t == "session.error" or $t == "session.warning" then {k: "note", id: (.id // $ts), text: (($d.message // $d | tostring) | clip(600))}

@@ -195,10 +195,14 @@ function parseCopilot(obj, items) {
       k: "result", id: `${d.toolCallId}-r`, of: d.toolCallId, err: d.success === false,
       text: clip(extractText(d.result?.content ?? d.result?.detailedContent ?? d.error?.message ?? d.error ?? ""), 4000), images: [],
     });
-  } else if (t === "session.usage_record" && d.usage) {
+  } else if (t === "session.usage_record" && d.usage && !obj.agentId && !obj.parentAgentId) {
     const u = d.usage;
+    const ctx = Number.isFinite(u.inputTokens) && u.inputTokens >= 0 && u.maxPromptTokens > 0
+      ? Math.min(100, pct(u.inputTokens, u.maxPromptTokens)) : null;
+    const cache = Number.isFinite(u.cacheReadTokens) && u.cacheReadTokens >= 0 && u.cacheReadTokens <= u.inputTokens
+      ? pct(u.cacheReadTokens, u.inputTokens) : null;
     items.push(
-      { k: "usage", ctx: pct(u.inputTokens, u.maxPromptTokens), cache: pct(u.cacheReadTokens, u.inputTokens), ts: ts ?? null },
+      { k: "usage", ctx, cache, ts: ts ?? null },
       { k: "settings", model: u.modelDisplayName ?? u.model },
     );
   } else if (t === "session.mode_changed") {

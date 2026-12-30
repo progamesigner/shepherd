@@ -484,3 +484,18 @@ test("a cached screenshot has a working thumbnail path and can be removed from t
   clicks.get("att-x-0")({}, { ...cx, stop_propagation() {} });
   assert.equal(s.attach.length, 0);
 });
+
+test("Copilot readers keep the main agent's usage and leave absent cache data blank", async t => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "shepherd-copilot-reader-"));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, "events.jsonl");
+  const timestamp = "2026-12-30T01:00:00Z";
+  const main = { type: "session.usage_record", timestamp, data: { usage: { model: "primary", inputTokens: 30, maxPromptTokens: 100 } } };
+  const child = { ...main, data: { usage: { model: "child", inputTokens: 90, maxPromptTokens: 100 } } };
+  await fs.writeFile(file, [main, { ...child, agentId: "one" }, { ...child, parentAgentId: "two" }]
+    .map(row => JSON.stringify(row)).join("\n") + "\n");
+  const js = await readLocalJsonl(fs, file, 0, 4000000, "copilot");
+  const jq = JSON.parse(execFileSync("sh", ["-c", READER, "sh", file, "0", "4000000", PROGRAMS.copilot], { encoding: "utf8" }));
+  assert.deepEqual(js, jq);
+  assert.deepEqual(js.items, [{ k: "usage", ctx: 30, cache: null, ts: timestamp }, { k: "settings", model: "primary" }]);
+});
