@@ -77,8 +77,8 @@ export default class Agents extends View {
     this.labels = new LabelReconciler();
     this.pressed = null;
     this.over = null;
-    this.tabPressed = null;
-    this.tabOver = null;
+    this.rowPressed = null;
+    this.rowOver = null;
     this.changed = JSON.parse(localStorage.getItem("changed") ?? "{}");
     this.journal = journal(localStorage, setShared);
     this.pendingPins = JSON.parse(localStorage.getItem("pins") ?? "[]");
@@ -309,25 +309,24 @@ export default class Agents extends View {
       .child(child);
   }
 
-  tabDrag(t, w, tab, key, children) {
-    const tabs = w.tabs ?? [];
-    const from = this.tabPressed?.space === w.id ? tabs.findIndex(x => x.id === this.tabPressed.tab) : -1;
-    const here = tabs.findIndex(x => x.id === tab);
-    return v_flex().relative().id(`tab-drag-${key}`).flex_none()
-      .when(from >= 0 && this.tabPressed.tab === tab && this.tabOver !== null && this.tabOver !== tab, el => el.opacity(0.5))
-      .when(from >= 0 && this.tabOver === tab && this.tabPressed.tab !== tab, el => el.child(
+  dragRow(t, key, scope, ids, id, children, move) {
+    const from = this.rowPressed?.scope === scope ? ids.indexOf(this.rowPressed.id) : -1;
+    const here = ids.indexOf(id);
+    return v_flex().relative().id(key).flex_none()
+      .when(from >= 0 && from === here && this.rowOver !== null && this.rowOver !== id, el => el.opacity(0.5))
+      .when(from >= 0 && this.rowOver === id && from !== here, el => el.child(
         div().absolute().left(0).right(0).h(2).bg(t.accent).when(from < here, line => line.bottom(0)).when(from > here, line => line.top(0)),
       ))
-      .on_mouse_down("left", () => { this.tabPressed = { space: w.id, tab }; this.tabOver = tab; })
+      .on_mouse_down("left", () => { this.rowPressed = { scope, id }; this.rowOver = id; })
       .on_mouse_move((_e, cx) => {
-        if (!this.tabPressed) return;
-        const over = this.tabPressed.space === w.id ? tab : null;
-        if (this.tabOver !== over) { this.tabOver = over; cx.notify(); }
+        if (!this.rowPressed) return;
+        const over = this.rowPressed.scope === scope ? id : null;
+        if (this.rowOver !== over) { this.rowOver = over; cx.notify(); }
       })
       .on_mouse_up("left", (_e, cx) => {
-        const source = this.tabPressed;
-        this.tabPressed = null; this.tabOver = null;
-        if (source?.space === w.id && source.tab !== tab && here >= 0) run("tab.move", { id: source.tab, index: here + 1 });
+        const source = this.rowPressed;
+        this.rowPressed = null; this.rowOver = null;
+        if (source?.scope === scope && source.id !== id && here >= 0 && ids.includes(source.id)) move(source.id, here);
         cx.notify();
       })
       .children(children);
@@ -495,8 +494,6 @@ export default class Agents extends View {
     if (byPriority) list = [...list].sort((x, y) => rankOf(y) - rankOf(x) || this.since(y) - this.since(x) || y.seq - x.seq);
     const pinned = list.filter(a => a.pinned);
     const rest = list.filter(a => !a.pinned);
-    list = [...pinned, ...rest];
-    setAgentOrder([...list, ...snoozed].map(a => a.address));
 
     const withKids = (a, i, at = "", grouped = false, spaceGit) => {
       const subs = collapsed ? [] : children(a.address);
@@ -581,6 +578,21 @@ export default class Agents extends View {
     const draw = (it, i) => (it.head ? [this.tabHead(t, it.head, ctx, it.count)]
       : it.a ? withKids(it.a, i, it.at, it.grouped, it.spaceGit) : [this.terminalRow(t, it.p, ctx, it.at, it.grouped, it.spaceGit)]);
     const pinnedItems = [...pinned.map(a => ({ ...item(a), at: "pin:" })), ...termPanes.filter(isPinnedPane).map(p => ({ p, at: "pin:" }))];
+    const address = it => it.a ? it.a.address : it.p.terminal;
+    const saved = JSON.parse(localStorage.getItem("pins.order") ?? "[]");
+    const positions = new Map(saved.map((id, i) => [id, i]));
+    const position = it => positions.get(address(it)) ?? saved.length;
+    pinnedItems.sort((a, b) => position(a) - position(b));
+    const pins = pinnedItems.map(address);
+    const movePin = (source, here) => {
+      const order = [...pins];
+      order.splice(here, 0, order.splice(order.indexOf(source), 1)[0]);
+      localStorage.setItem("pins.order", JSON.stringify(order));
+    };
+    const drawPin = (it, i) => this.dragRow(t, `pin-drag-${pins[i]}`, null, pins, pins[i], draw(it, i), movePin);
+    list = [...pinnedItems.filter(it => it.a).map(it => it.a), ...rest];
+    setAgentOrder([...list, ...snoozed].map(a => a.address));
+
     const groups = pinnedItems.length ? [{ id: "pinned", label: "Pinned", status: null, members: pinnedItems }] : [];
     const spaceRows = [];
 
@@ -594,7 +606,7 @@ export default class Agents extends View {
       const terms = termPanes.filter(p => !isPinnedPane(p)).map(p => ({ p }));
       if (terms.length) groups.push({ id: "terminals", label: "Terminals", status: null, members: terms });
     } else {
-      const byPane = new Map([...pinned, ...rest].map(a => [a.pane, a]));
+      const byPane = new Map(list.map(a => [a.pane, a]));
       const placed = new Set();
       const ordered = this.sp.ordered(allSpaces, allPanes);
       const membersOf = (w, spaceGit) => (w.tabs ?? []).flatMap(tab => {
@@ -608,6 +620,7 @@ export default class Agents extends View {
       });
       const drawSpace = r => {
         const members = membersOf(r.w, r.g);
+        const tabs = (r.w.tabs ?? []).map(tab => tab.id);
         const open = !this.folded.has(`sp-${r.w.id}`) && members.length > 0;
         return [
           this.spaceHeader(t, r, members.filter(it => !it.head)),
@@ -616,7 +629,8 @@ export default class Agents extends View {
             .child(v_flex().flex_1().min_w(0).children(members.map((it, i) => {
               const tab = it.head ? it.head.id : it.a ? it.a.tab : it.p.tab;
               const key = it.head ? `th-${it.head.id}` : it.a ? `ag-${it.a.address}` : `pane-${it.p.pane}`;
-              return tab ? this.tabDrag(t, r.w, tab, key, draw(it, i)) : draw(it, i);
+              return tab ? this.dragRow(t, `tab-drag-${key}`, r.w.id, tabs, tab, draw(it, i),
+                (id, index) => run("tab.move", { id, index: index + 1 })) : draw(it, i);
             }).flat()))] : []),
         ];
       };
@@ -656,7 +670,7 @@ export default class Agents extends View {
     const rows = collapsed
       ? list.flatMap((a, i) => withKids(a, i))
       : [
-        ...groups.filter(g => !g.after).flatMap(g => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(draw))]),
+        ...groups.filter(g => !g.after).flatMap(g => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(g.id === "pinned" ? drawPin : draw))]),
         ...spaceRows,
         ...groups.filter(g => g.after).flatMap(g => [header(g), ...(this.folded.has(g.id) ? [] : g.members.flatMap(draw))]),
       ];
@@ -666,7 +680,7 @@ export default class Agents extends View {
         ? "No agents or terminals yet. Agents show up here when they report their status. Older versions and agents inside tmux may not."
         : "No spaces yet.")))
       .child(v_flex().id("ag-list").flex_1().min_h(0).px(collapsed ? 0 : 8).pb(collapsed ? 0 : 14).overflow_y_scrollbar().mode("hover")
-        .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; this.machinePressed = undefined; this.machineOver = undefined; this.tabPressed = null; this.tabOver = null; cx.notify(); })
+        .on_mouse_up("left", (_e, cx) => { this.pressed = null; this.over = null; this.machinePressed = undefined; this.machineOver = undefined; this.rowPressed = null; this.rowOver = null; cx.notify(); })
         .children(rows))
       .when(collapsed, el => el.child(h_flex().h(28).items_center().justify_center()
         .child(div().id("collapse").text_size(13).text_color(t.dim).hover(s => s.text_color(t.foreground)).on_click(toggleSidebar).child("»"))));

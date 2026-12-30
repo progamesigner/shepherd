@@ -21,6 +21,8 @@ export function elements(text, background) {
         get: (_, key) => (value, apply) => {
           node.calls.push(key);
           if (key === "id") { node.id = value; nodes.set(value, node); }
+          if (key === "on_mouse_down" && value === "left") node.down = apply;
+          if (key === "on_mouse_up" && value === "left") node.up = apply;
           if (key === "on_hover") hovers.set(node.id, value);
           if (key === "cursor_pointer") pointers.add(node.id);
           if (key === "on_click") clicks.set(node.id, value);

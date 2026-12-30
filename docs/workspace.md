@@ -13,6 +13,7 @@ A red ⚠ means the agent needs your input. Hover over the row to see the snooze
 | To… | Do this |
 | --- | --- |
 | Keep a terminal near the top | Hover over its icon and pin it. It stays in its space too. |
+| Reorder pinned items | Drag a row within **Pinned**. Shepherd remembers the order in both views and keeps each space’s tab order unchanged. |
 | Come back to an agent later | Snooze it for an hour, until tonight or until tomorrow morning. It wakes early if it needs you or finishes. |
 | Copy details for another agent | Right-click and choose **Copy for agent**. Each line gives the task name, address and folder. Copying folders alone removes duplicates. |
 | Add a badge | Right-click the row. For a split tab, choose the pane. Enter up to 24 characters. |

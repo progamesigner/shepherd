@@ -32,7 +32,8 @@ export const machines = () => [];
 export const focused = () => ({ pane: currentPanes[0]?.pane ?? null, terminal: currentPanes[0]?.terminal ?? null });
 export const shared = k => store.get(k);
 export const setShared = (k, v) => store.set(k, v);
-export const setAgentOrder = () => {};
+let agentOrder;
+export const setAgentOrder = order => { agentOrder = order; };
 export const theme = () => ({ background: "#111", foreground: "#eee", muted: "#999", dim: "#666", border: "#333", hover: "#222", selected: "#2a2a2a", popover: "#181818", chrome: "#141414", accent: "#5b8def", working: "#e3814f", blocked: "#d9649a", done: "#3fae6a", ansi1: "#d9649a", ansi2: "#3fae6a", ansi3: "#e3814f", ansi4: "#5b8def", input: "#444", raised: "#202020" });
 export const props = () => currentProps;
 export const window = () => ({ active: true, platform: "linux", buttons: false });
@@ -132,6 +133,47 @@ test("ShepherdWorkspace dispatches brand, agents, quota, tabs, pane, and menu vi
     instance.init(currentProps, cx);
     assert.ok(instance.render(cx));
   }
+});
+
+test("dragging pins orders agents and shells across views without moving tabs", () => {
+  const addresses = ["t1", "remote/t1", "t3"];
+  currentProps = { view: "agents" };
+  currentSpaces = [{ id: "s1", active: true, tabs: addresses.map(id => ({ id })) }];
+  currentPanes = addresses.map(terminal => ({ terminal, pane: terminal, tab: terminal }));
+  currentTerminals = addresses.map(address => ({ address, labels: { "herdr.pinned": "1" } }));
+  currentAgents = addresses.slice(0, 2).map(address => ({ address, pane: address, tab: address, pinned: true, status: "idle" }));
+  const sidebar = () => {
+    const view = new ShepherdWorkspace();
+    view.init(currentProps, cx);
+    return view;
+  };
+  const render = view => {
+    view.render(cx);
+    return nodes.get("ag-list").children.map(row => row.id).filter(id => id?.startsWith("pin-drag-"));
+  };
+  const view = sidebar();
+  const ids = addresses.map(address => "pin-drag-" + address);
+  assert.deepEqual(render(view), ids);
+  const start = commands.length;
+  nodes.get(ids[0]).down({}, cx);
+  nodes.get("tab-drag-pane-t3").up({}, cx);
+  nodes.get("tab-drag-ag-t1").down({}, cx);
+  nodes.get(ids[2]).up({}, cx);
+  assert.deepEqual(render(view), ids);
+  nodes.get(ids[0]).down({}, cx);
+  nodes.get(ids[2]).up({}, cx);
+  store.set("agents.sort", "priority");
+  assert.deepEqual(render(sidebar()), [ids[1], ids[2], ids[0]]);
+  assert.deepEqual(agentOrder, ["remote/t1", "t1"]);
+  assert.ok(!commands.slice(start).some(([cmd]) => cmd === "tab.move"));
+  nodes.get(ids[0]).down({}, cx);
+  nodes.get(ids[1]).up({}, cx);
+  store.delete("agents.sort");
+  assert.deepEqual(render(view), ids);
+  nodes.get("tab-drag-ag-t1").down({}, cx);
+  nodes.get("tab-drag-pane-t3").up({}, cx);
+  assert.deepEqual(commands.pop(), ["tab.move", { id: "t1", index: 3 }]);
+  localStorage.removeItem("pins.order");
 });
 
 test("blocked sidebar rows use a warning icon instead of a variable-width label", () => {
