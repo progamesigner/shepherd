@@ -39,7 +39,7 @@ A spinner shows that the agent is working. The toolbar and pane header keep tool
 
 A single pane uses the toolbar by default. Enable **Single pane header** for separate pane controls. Split panes show their folders, branches and any custom names. Right-click a sidebar row to rename a pane or copy its address. In the terminal’s right-click menu, **Close pane** appears below the copy actions.
 
-The toolbar or pane header shows **quota left** for up to two windows. The bar and number use the theme accent above 50%, yellow at 20–50% and red below 20%. Stale readings turn gray after 30 minutes. Click the sidebar quota to see [all accounts](integrations.md#quota-probes-shepherd-usage).
+The toolbar or pane header shows the provider icon, each quota-window name, its bar and the percentage left, for up to two windows. The bar and number use the theme accent above 50%, yellow at 20–50% and red below 20%. Stale readings turn gray after 30 minutes. Click the sidebar quota to see [all accounts](integrations.md#quota-probes-shepherd-usage).
 
 Hover over the quota or info icon for reset times, model, effort, speed, cache hits and **context used**. Click the terminal ID on the card to copy the full address, including the remote machine name.
 

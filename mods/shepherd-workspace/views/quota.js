@@ -78,10 +78,7 @@ export default class Quota extends View {
     const shown = (named.length ? named : e.windows).slice(0, 2);
     return h_flex().w_full().gap(10).items_center().min_w(0).overflow_hidden()
       .child(this.providerIcon(t, e.provider, 14))
-      .children(shown.map(w => mini(`${e.key}-${w.id}`, w.short ?? w.label, w)))
-      .child(div().flex_none().text_size(10).text_color(stale ? t.blocked : t.dim).child(readingTime(e.at, Date.now())))
-      .when(e.provider === "antigravity" && e.windows.length > shown.length, el =>
-        el.child(div().flex_none().text_size(10).text_color(t.dim).child(`+${e.windows.length - shown.length}`)));
+      .children(shown.map(w => mini(`${e.key}-${w.id}`, w.short ?? w.label, w)));
   }
 
   saveView() {

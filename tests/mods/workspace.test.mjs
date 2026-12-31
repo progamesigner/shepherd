@@ -178,8 +178,8 @@ test("quota sidebar and details display remaining values without changing the sh
   view.impl.cell(theme(), "window", window, now);
   const shown = labels.slice(start).map(String).join(" ");
   assert.match(shown, /25%/);
-  assert.match(shown, /2m/);
   assert.doesNotMatch(shown, /75%/);
+  assert.doesNotMatch(shown, /2m/);
 });
 
 test("ShepherdWorkspace dispatches brand, agents, quota, tabs, pane, and menu views", () => {
